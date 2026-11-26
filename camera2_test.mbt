@@ -136,3 +136,87 @@ test "FrameSource can be implemented outside the package" {
   let e3 = expect_pub_error(() => src.grab_yuv() |> ignore, "grab after close")
   assert_true(e3 is @camera2.CameraError::AlreadyClosed)
 }
+
+///|
+/// W3: validate_camera_config — 合法 config 全 true。
+test "validate_camera_config: all-valid config reports all true" {
+  let c = @camera2.CameraConfig::{
+    camera_id: "0",
+    size: @camera2.FrameSize::{ width: 640, height: 480, },
+    max_inflight_buffers: 2,
+    rotation_degrees: 90,
+    mirror_x: true,
+  }
+  let r = @camera2.validate_camera_config(c)
+  assert_eq(r.size_ok, true)
+  assert_eq(r.pool_ok, true)
+  assert_eq(r.rotation_ok, true)
+  assert_eq(r.mirror_ok, true)
+}
+
+///|
+/// W3: validate_camera_config — rotation 45°→rotation_ok=false。
+test "validate_camera_config: rotation 45 reports invalid" {
+  let c = @camera2.CameraConfig::{
+    camera_id: "0",
+    size: @camera2.FrameSize::{ width: 640, height: 480, },
+    max_inflight_buffers: 2,
+    rotation_degrees: 45,
+    mirror_x: false,
+  }
+  let r = @camera2.validate_camera_config(c)
+  assert_eq(r.size_ok, true)
+  assert_eq(r.pool_ok, true)
+  assert_eq(r.rotation_ok, false)
+  assert_eq(r.mirror_ok, true)
+}
+
+///|
+/// W3: validate_camera_config — 零宽尺寸 → size_ok=false。
+test "validate_camera_config: zero-size reports invalid" {
+  let c = @camera2.CameraConfig::{
+    camera_id: "0",
+    size: @camera2.FrameSize::{ width: 0, height: 480, },
+    max_inflight_buffers: 2,
+    rotation_degrees: 0,
+    mirror_x: false,
+  }
+  let r = @camera2.validate_camera_config(c)
+  assert_eq(r.size_ok, false)
+  assert_eq(r.pool_ok, true)
+  assert_eq(r.rotation_ok, true)
+  assert_eq(r.mirror_ok, true)
+}
+
+///|
+/// W3: validate_camera_config — pool=0 → pool_ok=false。
+test "validate_camera_config: zero pool reports invalid" {
+  let c = @camera2.CameraConfig::{
+    camera_id: "0",
+    size: @camera2.FrameSize::{ width: 640, height: 480, },
+    max_inflight_buffers: 0,
+    rotation_degrees: 0,
+    mirror_x: false,
+  }
+  let r = @camera2.validate_camera_config(c)
+  assert_eq(r.size_ok, true)
+  assert_eq(r.pool_ok, false)
+  assert_eq(r.rotation_ok, true)
+  assert_eq(r.mirror_ok, true)
+}
+
+///|
+/// W3: validate_camera_config — rotation 0/90/180/270 均合法。
+test "validate_camera_config: all canonical rotations are valid" {
+  for rot in [0, 90, 180, 270] {
+    let c = @camera2.CameraConfig::{
+      camera_id: "0",
+      size: @camera2.FrameSize::{ width: 320, height: 240, },
+      max_inflight_buffers: 1,
+      rotation_degrees: rot,
+      mirror_x: false,
+    }
+    let r = @camera2.validate_camera_config(c)
+    assert_eq(r.rotation_ok, true)
+  }
+}

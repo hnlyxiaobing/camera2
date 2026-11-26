@@ -1034,3 +1034,63 @@ test "on_frame failure path releases owned closure" {
   Camera::close(cam)
   assert_eq(stub_live_closures(), 0)
 }
+
+///|
+/// W3: frame_orientation 返回 config 原值 + applied==false（I6 恒等式）。
+test "frame_orientation returns config values with applied=false" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, CameraConfig::{
+    camera_id: "0",
+    size: FrameSize::{ width: 320, height: 240, },
+    max_inflight_buffers: 2,
+    rotation_degrees: 90,
+    mirror_x: true,
+  })
+  let o = Camera::frame_orientation(cam)
+  assert_eq(o.rotation_degrees, 90)
+  assert_eq(o.mirror_x, true)
+  assert_eq(o.applied, false) // I6: 本库不做像素旋转
+  Camera::close(cam)
+  assert_eq(stub_live_cameras(), 0)
+}
+
+///|
+/// W3: frame_orientation 不同 rotation/mirror 均如实际。
+test "frame_orientation: rotation 270 mirror false" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, CameraConfig::{
+    camera_id: "0",
+    size: FrameSize::{ width: 320, height: 240, },
+    max_inflight_buffers: 2,
+    rotation_degrees: 270,
+    mirror_x: false,
+  })
+  let o = Camera::frame_orientation(cam)
+  assert_eq(o.rotation_degrees, 270)
+  assert_eq(o.mirror_x, false)
+  assert_eq(o.applied, false)
+  Camera::close(cam)
+  assert_eq(stub_live_cameras(), 0)
+}
+
+///|
+/// W3: close 后 frame_orientation → AlreadyClosed（ensure_session 守卫）。
+test "frame_orientation after close throws AlreadyClosed" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, test_config("0", 320, 240, 2))
+  Camera::close(cam)
+  let e = expect_camera_error(
+    () => Camera::frame_orientation(cam) |> ignore,
+    "frame_orientation after close",
+  )
+  assert_true(e is CameraError::AlreadyClosed)
+  assert_eq(stub_live_cameras(), 0)
+}
+
+///|
+/// W3: frame_orientation 的 ensure_owner 线程守卫与 Camera 其他方法同构
+/// （同段代码路径），在 stub 不可调线程 ID 的无并发环境里由结构覆盖保证；
+/// 并发路径覆盖见 marshal 层线程归属测试（I4 / tids 断言）。

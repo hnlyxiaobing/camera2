@@ -8,6 +8,8 @@ import {
 // Values
 pub fn enumerate_cameras(JavaVMPtr) -> Array[CameraInfo] raise CameraError
 
+pub fn validate_camera_config(CameraConfig) -> ConfigReport
+
 // Errors
 #derive(@debug.Debug)
 pub(all) suberror CameraError {
@@ -37,6 +39,7 @@ pub(all) struct Camera {
 }
 pub fn Camera::clear_on_frame(Self) -> Unit raise CameraError
 pub fn Camera::close(Self) -> Unit raise CameraError
+pub fn Camera::frame_orientation(Self) -> FrameOrientation raise CameraError
 pub fn Camera::grab_yuv(Self, Int32) -> YuvFrame raise CameraError
 pub fn Camera::on_frame(Self, (YuvFrame) -> Unit) -> Unit raise CameraError
 pub fn Camera::open(JavaVMPtr, CameraConfig) -> Self raise CameraError
@@ -65,10 +68,23 @@ pub(all) enum CameraState {
   Open
 }
 
+pub(all) struct ConfigReport {
+  size_ok : Bool
+  pool_ok : Bool
+  rotation_ok : Bool
+  mirror_ok : Bool
+}
+
 pub(all) enum Facing {
   Front
   Back
   External
+}
+
+pub(all) struct FrameOrientation {
+  rotation_degrees : Int32
+  mirror_x : Bool
+  applied : Bool
 }
 
 pub(all) struct FrameSize {

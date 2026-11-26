@@ -98,6 +98,26 @@ pub(all) struct CameraConfig {
 }
 
 ///|
+/// 打开配置的值化校验报告（不抛错）：逐字段合法性布尔，供调用方在
+/// `Camera::open` 副作用之前做防御性预检（B20 值化；`Camera::open` 本身仍对
+/// 非法尺寸/池深/rotation 抛错或接受，二者语义不冲突）。
+pub(all) struct ConfigReport {
+  size_ok : Bool
+  pool_ok : Bool
+  rotation_ok : Bool
+  mirror_ok : Bool
+}
+
+///|
+/// 帧方向元数据（只读查询）；`applied` 恒 `false`——本库不做像素旋转/镜像，
+/// 属 yuv/转换层界外（见 docs/DECISIONS.md；恒等式 I6）。
+pub(all) struct FrameOrientation {
+  rotation_degrees : Int32
+  mirror_x : Bool
+  applied : Bool
+}
+
+///|
 /// MoonBit 侧相机包装值；`handle` 为 C 侧裸指针。
 /// `state` 为打开状态快照（API 冻结前收紧后仅 `Open`）；重复 open/close 的存活
 /// 裁决由 C 侧会话注册表（`ensure_session`）完成，不依赖该字段的分支。
@@ -431,6 +451,22 @@ pub fn Camera::clear_on_frame(self : Camera) -> Unit raise CameraError {
 }
 
 ///|
+/// 查询帧方向元数据：返回 `self.config` 的 `rotation_degrees` / `mirror_x` 原值，
+/// 并置 `applied = false`（本库不做像素旋转/镜像，恒等式 I6）。
+/// 线程：owner 线程；会话未存活拒绝操作（`AlreadyClosed` / `JniThreadNotAttached`）。
+pub fn Camera::frame_orientation(
+  self : Camera,
+) -> FrameOrientation raise CameraError {
+  ensure_session(self.handle, self.reader)
+  ensure_owner(self.owner_thread_id)
+  FrameOrientation::{
+    rotation_degrees: self.config.rotation_degrees,
+    mirror_x: self.config.mirror_x,
+    applied: false,
+  }
+}
+
+///|
 /// 关闭相机并释放全部 C 句柄（C 侧唯一释放点）：
 /// 先注销回调（释放 `#owned` 闭包），再释放 reader + camera。
 /// **不会二次释放，重复调用返回明确错误（`AlreadyClosed`）**——
@@ -471,5 +507,23 @@ pub fn enumerate_cameras(vm : JavaVMPtr) -> Array[CameraInfo] raise CameraError 
     raise open_error(ret, "enumerate_cameras: mb_camera2_enumerate_raw", 0, 0)
   } else {
     parse_camera_infos(dst, ret)
+  }
+}
+
+///|
+/// 打开配置的值化校验（纯函数，不抛错）：返回逐字段合法性报告，供调用方在
+/// `Camera::open` 之前做防御性预检（B20 值化）。合法口径与 `Camera::open`
+/// 的预检一致：尺寸两维 > 0、池深 ≥ 1、rotation_degrees ∈ {0,90,180,270}；
+/// `mirror_x` 为 Bool 无非法值，恒 `true`（保留字段对称性）。
+pub fn validate_camera_config(config : CameraConfig) -> ConfigReport {
+  let rotation_ok = config.rotation_degrees == 0 ||
+    config.rotation_degrees == 90 ||
+    config.rotation_degrees == 180 ||
+    config.rotation_degrees == 270
+  ConfigReport::{
+    size_ok: config.size.width > 0 && config.size.height > 0,
+    pool_ok: config.max_inflight_buffers >= 1,
+    rotation_ok,
+    mirror_ok: true,
   }
 }
