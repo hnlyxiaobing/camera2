@@ -1103,6 +1103,29 @@ int32_t mb_camera2_marshal_next(void *reader, uint8_t *dst, int32_t capacity) {
   return 0;
 }
 
+/* marshal 队列记账：读取 reader 下的 pending/dropped/pushed 3×i32（小端打包）。
+ * 定长 12 字节一次取走，无需两段式；dst 容量不足返回 -12。 */
+int32_t mb_camera2_marshal_stats(void *reader, uint8_t *dst, int32_t capacity) {
+  reader_t *r;
+  int32_t pending;
+  lock();
+  r = lookup_reader(reader);
+  if (r == NULL) {
+    unlock();
+    return -3;
+  }
+  if (capacity < 12) {
+    unlock();
+    return -12;
+  }
+  pending = r->mq_len + (r->staged_valid ? 1 : 0);
+  w32(dst, 0, pending);
+  w32(dst, 4, r->mq_dropped);
+  w32(dst, 8, (int32_t)r->mq_seq);
+  unlock();
+  return 12;
+}
+
 /* ================= 桌面 stub 测试替身控制 ================= */
 
 void mb_camera2_stub_reset(void) {

@@ -38,6 +38,16 @@ extern "C" fn mb_camera2_enumerate_raw(
 ) -> Int32 = "mb_camera2_enumerate_raw"
 
 ///|
+/// marshal 队列记账（W4）：定长 12 字节 3×i32 小端打包（pending/dropped/pushed），
+/// 一次取走，无需两段式。
+#borrow(dst)
+extern "C" fn mb_camera2_marshal_stats(
+  reader : ImageReaderRaw,
+  dst : FixedArray[Byte],
+  capacity : Int32,
+) -> Int32 = "mb_camera2_marshal_stats"
+
+///|
 /// 小端读取 4 字节为无符号 32 位位型。
 fn read_u32_le(buf : FixedArray[Byte], off : Int32) -> UInt64 {
   let b0 = buf[off].to_uint64()
@@ -370,5 +380,15 @@ fn take_marshal_frame(reader : ImageReaderRaw) -> YuvFrame? {
     }
   } catch {
     _ => None
+  }
+}
+
+///|
+/// 解析 mb_camera2_marshal_stats 输出的 12 字节 3×i32 小端打包（W4）。
+fn parse_marshal_stats(buf : FixedArray[Byte]) -> MarshalStats {
+  MarshalStats::{
+    pending: read_i32_le(buf, 0),
+    dropped: read_i32_le(buf, 4),
+    pushed: read_i32_le(buf, 8),
   }
 }

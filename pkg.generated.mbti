@@ -41,6 +41,7 @@ pub fn Camera::clear_on_frame(Self) -> Unit raise CameraError
 pub fn Camera::close(Self) -> Unit raise CameraError
 pub fn Camera::frame_orientation(Self) -> FrameOrientation raise CameraError
 pub fn Camera::grab_yuv(Self, Int32) -> YuvFrame raise CameraError
+pub fn Camera::marshal_stats(Self) -> MarshalStats raise CameraError
 pub fn Camera::on_frame(Self, (YuvFrame) -> Unit) -> Unit raise CameraError
 pub fn Camera::open(JavaVMPtr, CameraConfig) -> Self raise CameraError
 pub fn Camera::pump_marshal(Self, Int32) -> Int32 raise CameraError
@@ -103,6 +104,12 @@ pub type JObjectRef
 
 #external
 pub type JavaVMPtr
+
+pub(all) struct MarshalStats {
+  pending : Int32
+  dropped : Int32
+  pushed : Int32
+}
 
 pub(all) struct YuvFrame {
   width : Int32

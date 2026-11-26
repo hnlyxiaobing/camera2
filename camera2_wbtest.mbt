@@ -1094,3 +1094,66 @@ test "frame_orientation after close throws AlreadyClosed" {
 /// W3: frame_orientation 的 ensure_owner 线程守卫与 Camera 其他方法同构
 /// （同段代码路径），在 stub 不可调线程 ID 的无并发环境里由结构覆盖保证；
 /// 并发路径覆盖见 marshal 层线程归属测试（I4 / tids 断言）。
+
+///|
+/// W4: marshal_stats — 13 投递（队列容量 8）→ pending 8/dropped 5/pushed 13。
+test "marshal_stats: 13 deliveries reports pending 8 dropped 5 pushed 13" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, test_config("0", 320, 240, 2))
+  Camera::start_preview(cam)
+  // 有回调注册时帧才走 marshal 队列（无回调则入 pending 供同步 acquire）
+  Camera::on_frame(cam, fn(_f) { () })
+  for _ in 0..<13 {
+    assert_eq(stub_produce(cam.reader), 0)
+  }
+  let s = Camera::marshal_stats(cam)
+  assert_eq(s.pending, 8)
+  assert_eq(s.dropped, 5)
+  assert_eq(s.pushed, 13)
+  Camera::close(cam)
+  assert_eq(stub_marshal_live_events(), 0)
+}
+
+///|
+/// W4: marshal_stats 恒等式 I7 — pushed == dispatched + dropped + pending。
+test "marshal_stats: invariant I7 holds after pump" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, test_config("0", 320, 240, 2))
+  Camera::start_preview(cam)
+  Camera::on_frame(cam, fn(_f) { () })
+  // 投入 5 帧
+  for _ in 0..<5 {
+    assert_eq(stub_produce(cam.reader), 0)
+  }
+  let s0 = Camera::marshal_stats(cam)
+  assert_eq(s0.pushed, 5)
+  assert_eq(s0.pending, 5)
+  assert_eq(s0.dropped, 0)
+  // 派发 3 帧
+  let dispatched = Camera::pump_marshal(cam, 3)
+  assert_eq(dispatched, 3)
+  let s1 = Camera::marshal_stats(cam)
+  // I7: pushed == dispatched + dropped + pending
+  assert_eq(s1.pushed, s1.dropped + dispatched + s1.pending)
+  assert_eq(s1.pending, 2)
+  assert_eq(s1.dropped, 0)
+  Camera::close(cam)
+  assert_eq(stub_marshal_live_events(), 0)
+}
+
+///|
+/// W4: close 后 marshal_stats → AlreadyClosed。
+test "marshal_stats after close throws AlreadyClosed" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, test_config("0", 320, 240, 2))
+  Camera::close(cam)
+  let e = expect_camera_error(
+    () => Camera::marshal_stats(cam) |> ignore,
+    "marshal_stats after close",
+  )
+  assert_true(e is CameraError::AlreadyClosed)
+  assert_eq(stub_live_cameras(), 0)
+}

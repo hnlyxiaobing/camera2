@@ -88,6 +88,9 @@ void mb_camera2_close(void *camera, void *reader);
 int32_t mb_camera2_marshal_pump(void *reader, int32_t max_events);
 int32_t mb_camera2_marshal_next(void *reader, uint8_t *dst, int32_t capacity);
 
+/* ---------------- marshal 队列记账（W4） ---------------- */
+int32_t mb_camera2_marshal_stats(void *reader, uint8_t *dst, int32_t capacity);
+
 /* ---------------- 内部 shim（状态 / 线程 / 枚举） ---------------- */
 int32_t mb_camera2_last_status(void);
 uint64_t mb_camera2_current_thread_id(void);

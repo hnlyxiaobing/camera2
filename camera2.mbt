@@ -118,6 +118,16 @@ pub(all) struct FrameOrientation {
 }
 
 ///|
+/// marshal 队列记账快照（W4，公开可观测）：消费者可据此判定丢帧。
+/// 恒等式 I7：`pushed == dispatched + dropped + pending`（dispatched
+/// 由调用方累计 `pump_marshal` 返回值）。
+pub(all) struct MarshalStats {
+  pending : Int32
+  dropped : Int32
+  pushed : Int32
+}
+
+///|
 /// MoonBit 侧相机包装值；`handle` 为 C 侧裸指针。
 /// `state` 为打开状态快照（API 冻结前收紧后仅 `Open`）；重复 open/close 的存活
 /// 裁决由 C 侧会话注册表（`ensure_session`）完成，不依赖该字段的分支。
@@ -439,6 +449,22 @@ pub fn Camera::pump_marshal(
     raise pump_error(count, "Camera::pump_marshal")
   }
   count
+}
+
+///|
+/// 读取 marshal 队列的即时记账快照（pending/dropped/pushed）。
+/// 线程：owner 线程；会话未存活拒绝操作（`AlreadyClosed`）。
+/// 恒等式 I7：`pushed == dispatched + dropped + pending`（dispatched
+/// 由调用方累计 pump_marshal 返回值）。
+pub fn Camera::marshal_stats(self : Camera) -> MarshalStats raise CameraError {
+  ensure_session(self.handle, self.reader)
+  ensure_owner(self.owner_thread_id)
+  let dst = FixedArray::make(12, b'\x00')
+  let ret = mb_camera2_marshal_stats(self.reader, dst, 12)
+  if ret < 0 {
+    raise pump_error(ret, "Camera::marshal_stats")
+  }
+  parse_marshal_stats(dst)
 }
 
 ///|
