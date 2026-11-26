@@ -30,6 +30,10 @@ fn main {
     @camera2.Camera::close(cam)
     println("camera2 smoke OK")
   } catch {
-    _ => println("camera2 smoke FAILED")
+    _ => {
+      println("camera2 smoke FAILED")
+      // 失败路径 fail-closed：以非零码退出，CI/脚本可按退出码判失败（W2，B22）
+      @env.exit(1)
+    }
   }
 }

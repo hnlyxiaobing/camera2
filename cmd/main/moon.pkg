@@ -1,5 +1,6 @@
 import {
   "hnlyxiaobing/camera2",
+  "moonbitlang/core/env",
 }
 
 pkgtype(kind: "executable")

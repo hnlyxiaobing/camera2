@@ -19,8 +19,8 @@ repository = "https://github.com/hnlyxiaobing/camera2"
 
 license = "Apache-2.0"
 
-keywords = [ ]
+keywords = [ "camera2", "android", "jni", "yuv", "frame-source" ]
 
 preferred_target = "native"
 
-description = ""
+description = "Android Camera2 取帧绑定：把相机帧封装为可替换的 YuvFrame 纯值，并经 owner 线程 marshal 安全派发回调"

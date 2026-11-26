@@ -19,3 +19,25 @@
   - `camera2_wbtest.mbt` L862：incref 措辞 → borrow 约定。
   - `.github/workflows/ci.yml` L16–17：删除对不存在的 `pkg.generated.mbti.r1` 的引用。
   - `README.md`：非目标节追加相机控制/拍照录像非目标声明。
+
+## 2026-11-16 · W2 冒烟退出码 fail-closed + 发布元数据（P0/S）
+
+- 新增 pub 声明：无（`cmd/main` 为示例包，非冻结公开面）。
+- 快照 diff 结论：`pkg.generated.mbti` / `cmd/main/pkg.generated.mbti` 零 diff。
+- 测试增量：无单元测试（`@env.exit` 终止进程，无法在 `moon test` 内测退出码）；退出码
+  行为经 L4 E2E 手工验证（详见下）。
+- 变更内容：
+  - `cmd/main/main.mbt`：失败路径 `catch` 分支打印 `camera2 smoke FAILED` 后
+    `@env.exit(1)` 非零退出（修复 B22 fail-open）；输出行契约不变。
+  - `cmd/main/moon.pkg`：追加 `moonbitlang/core/env` 依赖（core 一等包，非第三方，
+    保持 B23 零第三方依赖）。
+  - `moon.mod`：填 `description`（一句话定位）与 `keywords`
+    （camera2/android/jni/yuv/frame-source），修复 B27 发布元数据缺口。
+- 验收验证（命令 + 退出码）：
+  - T-W2-1 正常路径：`moon build` 后运行 `main.exe` → 退出码 0，三行输出契约不变
+    （`camera2 smoke: 4 cameras` / `camera2 smoke: frame 640x480, 3 planes` /
+    `camera2 smoke OK`）。
+  - T-W2-2 失败路径：临时注入 open 失败（`camera_id: "9"` → `CameraNotFound`）→
+    退出码 1，输出 `camera2 smoke FAILED`；验证后已还原 `camera_id: "0"`。
+  - T-W2-3 五门禁：`moon check --deny-warn` / `moon build` / `moon test 31/31` /
+    `moon fmt --check` / `moon info` + 快照 diff 全绿。
