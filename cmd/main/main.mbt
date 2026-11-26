@@ -10,12 +10,19 @@ extern "C" fn stub_fake_vm() -> @camera2.JavaVMPtr = "mb_camera2_stub_fake_vm"
 
 ///|
 fn main {
+  // 失败路径注入钩子（仅 L4 E2E 使用）：指定不存在的设备 id 触发 open 失败，
+  // 用于自动化验证 fail-closed 退出码；默认路径行为与输出契约完全不变。
+  let force_fail = match @env.get_env_var("CAMERA2_SMOKE_FORCE_FAIL") {
+    Some(v) => v == "1"
+    None => false
+  }
+  let camera_id = if force_fail { "9" } else { "0" }
   let vm = stub_fake_vm()
   try {
     let infos = @camera2.enumerate_cameras(vm)
     println("camera2 smoke: \{infos.length()} cameras")
     let config = @camera2.CameraConfig::{
-      camera_id: "0",
+      camera_id,
       size: @camera2.FrameSize::{ width: 640, height: 480, },
       max_inflight_buffers: 2,
       rotation_degrees: 0,

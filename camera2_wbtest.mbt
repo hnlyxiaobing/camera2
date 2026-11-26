@@ -142,11 +142,12 @@ fn check_samples(
         fail("\{what}: sample(\{x},\{row}) = \{got}, want \{want}")
       }
     }
-    if data.at(row * rs + rs - 1).to_int() != 0xEE {
-      fail("\{what}: row \{row} tail padding != 0xEE")
-    }
-    if px == 2 && data.at(row * rs + 1).to_int() != 0xEE {
-      fail("\{what}: row \{row} chroma gap != 0xEE")
+    // P2：整行所有非样本字节（行尾 padding + chroma 间隔）必须恒为 0xEE。
+    for col in 0..<rs {
+      let is_sample = col % px == 0 && col / px < aw
+      if !is_sample && data.at(row * rs + col).to_int() != 0xEE {
+        fail("\{what}: row \{row} non-sample col \{col} != 0xEE")
+      }
     }
   }
 }
@@ -1582,5 +1583,414 @@ test "L1 boundary matrix: max_events and timeout edges" {
     }
     assert_true(ok)
   }
+  Camera::close(cam)
+}
+
+///|
+/// ---- 缺口 8–15 补全：边界矩阵 / 变异算子 / 多尺寸 / 跨通道 / 队列有界 / 错线程 ----
+
+///|
+/// 逐字节比较 Bytes（P4 跨通道差分用）。
+fn assert_bytes_eq(a : Bytes, b : Bytes, what : String) -> Unit raise Failure {
+  if a.length() != b.length() {
+    fail("\{what}: length \{a.length()} != \{b.length()}")
+  }
+  for i in 0..<a.length() {
+    if a.at(i) != b.at(i) {
+      fail("\{what}: byte \{i} = \{a.at(i).to_int()}, want \{b.at(i).to_int()}")
+    }
+  }
+}
+
+///|
+/// 构造最小打包帧（2x2）：header 64 + Y 20 + U 6 + V 6 = 96 字节。
+fn build_small_frame() -> FixedArray[Byte] {
+  let buf = FixedArray::make(96, b'\x00')
+  write_i32_le(buf, 0, 2)
+  write_i32_le(buf, 4, 2)
+  write_i32_le(buf, 16, 64)
+  write_i32_le(buf, 20, 20)
+  write_i32_le(buf, 24, 10)
+  write_i32_le(buf, 28, 1)
+  write_i32_le(buf, 32, 84)
+  write_i32_le(buf, 36, 6)
+  write_i32_le(buf, 40, 6)
+  write_i32_le(buf, 44, 2)
+  write_i32_le(buf, 48, 90)
+  write_i32_le(buf, 52, 6)
+  write_i32_le(buf, 56, 6)
+  write_i32_le(buf, 60, 2)
+  buf
+}
+
+///|
+/// 构造 N 台最小相机枚举缓冲（id_len=1、size_count=0）：4 + N*17 字节。
+fn build_enum_buffer(n : Int32) -> (FixedArray[Byte], Int32) {
+  let size = 4 + n * 17
+  let buf = FixedArray::make(size, b'\x00')
+  write_i32_le(buf, 0, n)
+  let mut cur = 4
+  for _ in 0..<n {
+    write_i32_le(buf, cur, 1)
+    buf[cur + 4] = b'\x30'
+    write_i32_le(buf, cur + 5, 1)
+    write_i32_le(buf, cur + 9, 1)
+    write_i32_le(buf, cur + 13, 0)
+    cur = cur + 17
+  }
+  (buf, size)
+}
+
+///|
+/// 构造单台相机枚举缓冲，指定 id_len（用于 255±1 边界）。
+fn build_enum_id_len(id_len : Int32) -> (FixedArray[Byte], Int32) {
+  let size = 4 + 4 + id_len + 12
+  let buf = FixedArray::make(size, b'\x00')
+  write_i32_le(buf, 0, 1)
+  write_i32_le(buf, 4, id_len)
+  for i in 0..<id_len {
+    buf[8 + i] = b'\x30'
+  }
+  let base = 8 + id_len
+  write_i32_le(buf, base, 1)
+  write_i32_le(buf, base + 4, 1)
+  write_i32_le(buf, base + 8, 0)
+  (buf, size)
+}
+
+///|
+/// 构造单台相机枚举缓冲，指定 size_count（用于 64±1 边界）。
+fn build_enum_size_count(sc : Int32) -> (FixedArray[Byte], Int32) {
+  let size = 4 + 4 + 1 + 12 + sc * 8
+  let buf = FixedArray::make(size, b'\x00')
+  write_i32_le(buf, 0, 1)
+  write_i32_le(buf, 4, 1)
+  buf[8] = b'\x30'
+  write_i32_le(buf, 9, 1)
+  write_i32_le(buf, 13, 1)
+  write_i32_le(buf, 17, sc)
+  let mut cur = 21
+  for _ in 0..<sc {
+    write_i32_le(buf, cur, 640)
+    write_i32_le(buf, cur + 4, 480)
+    cur = cur + 8
+  }
+  (buf, size)
+}
+
+///|
+/// 构造最小详细枚举缓冲（1 台、id_len=1、size_count=0）：29 字节。
+fn build_small_detailed_enum() -> FixedArray[Byte] {
+  let buf = FixedArray::make(29, b'\x00')
+  write_i32_le(buf, 0, 1)
+  write_i32_le(buf, 4, 1)
+  buf[8] = b'\x30'
+  write_i32_le(buf, 9, 1)
+  write_i32_le(buf, 13, 1)
+  write_i32_le(buf, 17, 0)
+  write_i32_le(buf, 21, 90)
+  write_i32_le(buf, 25, 1)
+  buf
+}
+
+///|
+/// 缺口 8：packed frame 的 off / len / ps / 维度 16383 边界值矩阵。
+test "L1 boundary matrix: packed frame offset/len/stride edges" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, test_config("0", 320, 240, 2))
+  Camera::start_preview(cam)
+  let (buf, written) = raw_acquire(cam.reader)
+  let y_len = 328 * 240
+  let c_len = 324 * 120
+  // 负 len
+  write_i32_le(buf, 20, -1)
+  let e1 = expect_camera_error(
+    () => parse_yuv_frame(buf, written) |> ignore,
+    "negative len",
+  )
+  assert_true(e1 is CameraError::UnsupportedFormat(_))
+  write_i32_le(buf, 20, y_len)
+  // 负 off
+  write_i32_le(buf, 16, -1)
+  let e2 = expect_camera_error(
+    () => parse_yuv_frame(buf, written) |> ignore,
+    "negative off",
+  )
+  assert_true(e2 is CameraError::UnsupportedFormat(_))
+  write_i32_le(buf, 16, 64)
+  // pixel_stride = 0
+  write_i32_le(buf, 28, 0)
+  let e3 = expect_camera_error(
+    () => parse_yuv_frame(buf, written) |> ignore,
+    "ps zero",
+  )
+  assert_true(e3 is CameraError::UnsupportedFormat(_))
+  write_i32_le(buf, 28, 1)
+  // off = 63（低于 header 64）必拒
+  write_i32_le(buf, 16, 63)
+  let e4 = expect_camera_error(
+    () => parse_yuv_frame(buf, written) |> ignore,
+    "off 63",
+  )
+  assert_true(e4 is CameraError::UnsupportedFormat(_))
+  // off = written - len 恰好合法
+  write_i32_le(buf, 16, written - y_len)
+  ignore(parse_yuv_frame(buf, written))
+  // off = written - len + 1 必拒
+  write_i32_le(buf, 16, written - y_len + 1)
+  let e5 = expect_camera_error(
+    () => parse_yuv_frame(buf, written) |> ignore,
+    "off written-len+1",
+  )
+  assert_true(e5 is CameraError::UnsupportedFormat(_))
+  write_i32_le(buf, 16, 64)
+  // plane1：off = written - c_len 合法；+1 必拒
+  write_i32_le(buf, 32, written - c_len)
+  ignore(parse_yuv_frame(buf, written))
+  write_i32_le(buf, 32, written - c_len + 1)
+  let e6 = expect_camera_error(
+    () => parse_yuv_frame(buf, written) |> ignore,
+    "plane1 off written-len+1",
+  )
+  assert_true(e6 is CameraError::UnsupportedFormat(_))
+  write_i32_le(buf, 32, 64 + y_len)
+  // 维度 16383（<= 上限，但缓冲不足）必 fail-closed
+  write_i32_le(buf, 0, 16383)
+  let e7 = expect_camera_error(
+    () => parse_yuv_frame(buf, written) |> ignore,
+    "dim 16383 small buffer",
+  )
+  assert_true(e7 is CameraError::UnsupportedFormat(_))
+  write_i32_le(buf, 0, 320)
+  // 还原后仍合法
+  ignore(parse_yuv_frame(buf, written))
+  mb_camera2_release_frame(cam.reader)
+  Camera::close(cam)
+}
+
+///|
+/// 缺口 8+12：枚举 count / id_len / size_count 边界与 65536 上限。
+test "L1 boundary matrix: enumeration field bounds" {
+  let (b63, w63) = build_enum_buffer(63)
+  assert_eq(parse_camera_infos(b63, w63).length(), 63)
+  let (b64, w64) = build_enum_buffer(64)
+  assert_eq(parse_camera_infos(b64, w64).length(), 64)
+  let (b65, w65) = build_enum_buffer(65)
+  let e1 = expect_camera_error(
+    () => parse_camera_infos(b65, w65) |> ignore,
+    "count 65",
+  )
+  assert_true(e1 is CameraError::UnsupportedFormat(_))
+  let tiny = FixedArray::make(4, b'\x00')
+  write_i32_le(tiny, 0, 65536)
+  let e2 = expect_camera_error(
+    () => parse_camera_infos(tiny, 4) |> ignore,
+    "count 65536",
+  )
+  assert_true(e2 is CameraError::UnsupportedFormat(_))
+  let (b254, w254) = build_enum_id_len(254)
+  assert_eq(parse_camera_infos(b254, w254).length(), 1)
+  let (b255, w255) = build_enum_id_len(255)
+  assert_eq(parse_camera_infos(b255, w255).length(), 1)
+  let (b256, w256) = build_enum_id_len(256)
+  let e3 = expect_camera_error(
+    () => parse_camera_infos(b256, w256) |> ignore,
+    "id_len 256",
+  )
+  assert_true(e3 is CameraError::UnsupportedFormat(_))
+  let (s63, sw63) = build_enum_size_count(63)
+  assert_eq(parse_camera_infos(s63, sw63)[0].supported_sizes.length(), 63)
+  let (s64, sw64) = build_enum_size_count(64)
+  assert_eq(parse_camera_infos(s64, sw64)[0].supported_sizes.length(), 64)
+  let (s65, sw65) = build_enum_size_count(65)
+  let e4 = expect_camera_error(
+    () => parse_camera_infos(s65, sw65) |> ignore,
+    "size_count 65",
+  )
+  assert_true(e4 is CameraError::UnsupportedFormat(_))
+}
+
+///|
+/// 缺口 9：固定种子 replace / insert / delete 三类变异算子，两路径共 2400 变异体不 panic。
+test "L1 mutation: replace/insert/delete mutants never panic" {
+  // packed frame 路径：1200 变异体
+  let base = build_small_frame()
+  let state : Array[UInt64] = [11400714819323198485UL]
+  for _ in 0..<1200 {
+    let buf = FixedArray::make(97, b'\x00')
+    for i in 0..<96 {
+      buf[i] = base[i]
+    }
+    let r = lcg_next(state)
+    let off = (r % 64UL).to_int()
+    let op = ((r >> 20) % 3UL).to_int()
+    let written = if op == 0 {
+      buf[off] = (r >> 40).to_byte()
+      96
+    } else if op == 1 {
+      for i in 0..<96 {
+        if i >= off {
+          buf[i + 1] = base[i]
+        }
+      }
+      buf[off] = (r >> 40).to_byte()
+      97
+    } else {
+      for i in 0..<96 {
+        if i > off {
+          buf[i - 1] = base[i]
+        }
+      }
+      95
+    }
+    let ok = try {
+      ignore(parse_yuv_frame(buf, written))
+      true
+    } catch {
+      CameraError::UnsupportedFormat(_) => true
+      _ => false
+    }
+    if !ok {
+      fail("frame mutant op=\{op} off=\{off} raised unexpected error")
+    }
+  }
+  // detailed enum 路径：1200 变异体
+  let ebase = build_small_detailed_enum()
+  let elen = 29
+  let state2 : Array[UInt64] = [2862933555777941757UL]
+  for _ in 0..<1200 {
+    let buf = FixedArray::make(elen + 1, b'\x00')
+    for i in 0..<elen {
+      buf[i] = ebase[i]
+    }
+    let r = lcg_next(state2)
+    let off = (r % elen.to_uint64()).to_int()
+    let op = ((r >> 20) % 3UL).to_int()
+    let written = if op == 0 {
+      buf[off] = (r >> 40).to_byte()
+      elen
+    } else if op == 1 {
+      for i in 0..<elen {
+        if i >= off {
+          buf[i + 1] = ebase[i]
+        }
+      }
+      buf[off] = (r >> 40).to_byte()
+      elen + 1
+    } else {
+      for i in 0..<elen {
+        if i > off {
+          buf[i - 1] = ebase[i]
+        }
+      }
+      elen - 1
+    }
+    let ok = try {
+      ignore(parse_camera_infos_detailed(buf, written))
+      true
+    } catch {
+      CameraError::UnsupportedFormat(_) => true
+      _ => false
+    }
+    if !ok {
+      fail("enum mutant op=\{op} off=\{off} raised unexpected error")
+    }
+  }
+}
+
+///|
+/// 缺口 10：P1 图案保真律跨多尺寸（320x240 / 640x480 / 1280x720）。
+test "L2 pattern fidelity across multiple sizes" {
+  let cases : Array[(Int32, Int32)] = [(320, 240), (640, 480), (1280, 720)]
+  for dims in cases {
+    let w = dims.0
+    let h = dims.1
+    stub_reset()
+    let vm = stub_fake_vm()
+    let cam = Camera::open(vm, test_config("0", w, h, 2))
+    Camera::start_preview(cam)
+    let frame = Camera::grab_yuv(cam, 200)
+    check_frame(frame, 0, w, h, "size \{w}x\{h}")
+    Camera::close(cam)
+  }
+}
+
+///|
+/// 缺口 11：P4 双通道一致律——同一帧序号 k=0 经 marshal 回调与同步 grab 逐字节一致。
+test "P4 dual-channel: same frame index identical via grab and marshal" {
+  // 通道 A：marshal 回调
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam_a = Camera::open(vm, test_config("0", 320, 240, 2))
+  Camera::start_preview(cam_a)
+  let got : Array[YuvFrame] = []
+  Camera::on_frame(cam_a, fn(f) { got.push(f) })
+  assert_eq(stub_produce(cam_a.reader), 0)
+  assert_eq(Camera::pump_marshal(cam_a, 4), 1)
+  assert_eq(got.length(), 1)
+  let via_marshal = got[0]
+  Camera::close(cam_a)
+  // 通道 B：同步 grab（新会话帧序号从 0 开始）
+  stub_reset()
+  let vm2 = stub_fake_vm()
+  let cam_b = Camera::open(vm2, test_config("0", 320, 240, 2))
+  Camera::start_preview(cam_b)
+  let via_grab = Camera::grab_yuv(cam_b, 100)
+  Camera::close(cam_b)
+  // 逐字节差分
+  assert_eq(via_marshal.width, via_grab.width)
+  assert_eq(via_marshal.height, via_grab.height)
+  assert_eq(via_marshal.timestamp_ns, via_grab.timestamp_ns)
+  assert_eq(via_marshal.planes.length(), via_grab.planes.length())
+  for i in 0..<via_marshal.planes.length() {
+    assert_eq(via_marshal.planes[i].row_stride, via_grab.planes[i].row_stride)
+    assert_eq(
+      via_marshal.planes[i].pixel_stride,
+      via_grab.planes[i].pixel_stride,
+    )
+    assert_bytes_eq(
+      via_marshal.planes[i].data,
+      via_grab.planes[i].data,
+      "plane \{i}",
+    )
+  }
+}
+
+///|
+/// 缺口 12：A4 pending 队列上限 32——produce 40 帧后保留最新 32（丢最旧）。
+test "A4 pending queue bounded at 32 (produce 40 keeps latest)" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, test_config("0", 320, 240, 2))
+  Camera::start_preview(cam)
+  for _ in 0..<40 {
+    assert_eq(stub_produce(cam.reader), 0)
+  }
+  assert_eq(stub_pending(cam.reader), 32)
+  // 丢最旧：保留 k=8..39，最早可取 k=8
+  let f = Camera::grab_yuv(cam, 100)
+  check_frame(f, 8, 320, 240, "pending overflow keeps latest")
+  Camera::close(cam)
+}
+
+///|
+/// 缺口 13：W3 frame_orientation 的 owner 线程守卫直接用例（T-W3-3 错线程分支）。
+test "frame_orientation wrong owner thread raises JniThreadNotAttached" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, test_config("0", 320, 240, 2))
+  let wrong = Camera::{
+    handle: cam.handle,
+    reader: cam.reader,
+    config: cam.config,
+    state: cam.state,
+    owner_thread_id: 123456UL,
+  }
+  let e = expect_camera_error(
+    () => Camera::frame_orientation(wrong) |> ignore,
+    "frame_orientation wrong owner",
+  )
+  assert_true(e is CameraError::JniThreadNotAttached(_))
   Camera::close(cam)
 }

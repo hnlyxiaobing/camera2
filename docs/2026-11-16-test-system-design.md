@@ -2,8 +2,8 @@
 
 > 建立：2026-11-16 ｜ 状态：设计生效，随开发文档逐包落地 ｜ 适用仓库：本仓库（独立自包含）
 > 配套文档：[2026-11-16-camera2-benchmark-dev-plan.md](2026-11-16-camera2-benchmark-dev-plan.md)（`T-W*-*` 验收 ID 一一对应；B# 现状证据出自该文档 §0.2）
-> 基线实测（2026-11-16，Windows/MSVC x86_64）：`moon test` **57/57**（W1–W6 + L1 后；
-> 起始基线 31/31），**零 `#skip`**；五门禁全绿、mbti 快照纯加法无意外 diff。
+> 基线实测（2026-11-26，Windows/MSVC x86_64）：`moon test` **64/64**（W1–W6 + L1 + 缺口补全后；
+> L3 真机差分 1 条 `#skip` 单列、不计通过；起始基线 31/31）；五门禁全绿、mbti 快照纯加法无意外 diff。
 
 ## 1. 第一性原理：本库的正确性是什么
 
@@ -164,22 +164,22 @@ R runner：样本路径 + 登记哈希 → 哈希不符拒绝执行 → 规范�
 | 场景 | 命令序列 | 断言要点（退出码+输出） |
 |---|---|---|
 | 正常全链路 | `moon run cmd/main` | 退出码 0；输出含 `camera2 smoke: 4 cameras`、`camera2 smoke: frame 640x480, 3 planes`、`camera2 smoke OK` |
-| 失败路径（W2 后） | 注入 open 失败后运行冒烟 | 退出码非 0；输出含 `camera2 smoke FAILED`（现状退出码 0 = fail-open 缺口，B22→W2） |
+| 失败路径（W2 后） | 注入 open 失败后运行冒烟 | 退出码非 0；输出含 `camera2 smoke FAILED`（W2 已修复；`scripts/smoke_e2e.py` 自动化验证） |
 
 输出行契约冻结口径：上述三行前缀与格式即现有契约，变更即破坏；本库无独立 CLI、无子命令/选项（README §5），退出码矩阵仅 0/非 0 两档。落盘哈希不适用（冒烟无落盘）。
 
 ## 8. L5 元契约门禁
 
 1. 快照门禁：`moon info` + `git diff --exit-code -- pkg.generated.mbti cmd/main/pkg.generated.mbti`（纯加法；现状 CI Gate 5 已挂）。
-2. 错误簿记门禁：§6.2 与测试代码双向核对，缺一即红（脚本层，待建）。
-3. 引用实存性门禁（W1 后）：全仓 `docs/*` 引用逐一存在性扫描（防 B17/B18 类漂移复发；脚本层，待建）。
-4. 变异自检：注入 3 类缺陷——①跳过 `parse_yuv_frame` stride 覆盖校验；②放行 off+len 越界；③移除 `dispatch_depth` 重入守卫——套件必须变红后还原复绿（每类至少 1 条现有用例捕获；待建脚本）。
+2. 错误簿记门禁：§6.2 与测试代码双向核对，缺一即红（脚本层：`scripts/gates/check_error_bookkeeping.py`）。
+3. 引用实存性门禁（W1 后）：全仓 `docs/*` 引用逐一存在性扫描（防 B17/B18 类漂移复发；脚本层：`scripts/gates/check_doc_references.py`）。
+4. 变异自检：注入 3 类缺陷——①跳过 `parse_yuv_frame` stride 覆盖校验；②放行 off+len 越界；③移除 `dispatch_depth` 重入守卫——套件必须变红后还原复绿（每类至少 1 条现有用例捕获；脚本：`scripts/gates/mutation_selfcheck.py`）。
 5. 计数纪律：`#skip` 不计通过；SKIPPED/退出码 78 单列；测试过滤串以 `*` 结尾防空转假绿。
 6. 平台等价（W8）：Linux 实跑五门禁 + threaded 子集，证据登记日期/环境/计数；未实证前不得声称跨平台通过。
 
 ## 9. CI 集成与执行入口
 
-五门禁不变（ci.yml five-gates job）；L0/L1/L2 挂 `moon test`；L3/L4 扩展/R/变异自检为脚本层可选 job，缺失显式 SKIPPED。
+五门禁不变（ci.yml five-gates job）；L0/L1/L2 挂 `moon test`；L3/L4 扩展/R/变异自检为脚本层 job（ci.yml meta-gates），缺失显式 SKIPPED。
 复验命令（本仓库自包含）：
 
 ```text
@@ -202,12 +202,11 @@ moon run cmd/main    # 冒烟三行 + 退出码 0（W2 后失败路径非 0）
 6. 「通过」须可复验：命令 + 日期 + 计数；SKIPPED 永远单列；真机结论在 E4 解禁前一律 deferred。
 
 落地验收（逐层勾选）：
-- [x] L0：基线全绿（2026-11-16 实测，零 #skip；W1–W6 后 57 条）
-- [x] L1：截断扫描/位翻转/边界矩阵/≥1000 变异体（2026-11-16 建立，见 CHANGELOG L1 节）
-- [x] L2：check_frame 黄金体系（多尺寸扩展待建）
-- [ ] L3：真机 oracle（W7 解禁（E4）前 SKIPPED，不得预写通过）
-- [x] L4：退出码矩阵（W2 交付后勾选：正常 0 / 失败非 0）
-- [ ] L5：簿记/引用实存性/变异自检脚本（W1 后逐项建；引用实存性已由 W1 全仓核对，
-      错误簿记 13/13 现状全满足，变异自检脚本仍待建）
-- [ ] R：真机 runner（W7 M7-3）
-- [ ] A7：Linux 实证（W8）
+- [x] L0：基线全绿（2026-11-26 实测 64/64；L3 另 1 条 #skip 单列不计通过）
+- [x] L1：截断扫描 / 位翻转 / replace-insert-delete 变异算子 / 边界矩阵（含 off/len/ps/16383、枚举 count/id_len/size_count/65536）
+- [x] L2：check_frame 黄金体系（多尺寸 320×240 / 640×480 / 1280×720）
+- [ ] L3：真机 oracle（占位 `#skip` + 脚本 78 SKIPPED 已建；真机样本仍 deferred，不得预写通过）
+- [x] L4：退出码矩阵（`scripts/smoke_e2e.py` 自动化：正常 0+三行 / 失败非 0+FAILED）
+- [x] L5：簿记 / 引用实存性 / 变异自检脚本（`scripts/gates/*.py`，2026-11-26 本机通过）
+- [ ] R：真机 runner（`scripts/real_device_runner.py` 已建；样本不入库，缺失 SKIPPED 78）
+- [ ] A7：Linux 实证（`meta-gates` job 已加 `platform_evidence.py`；待 CI 实跑登记）

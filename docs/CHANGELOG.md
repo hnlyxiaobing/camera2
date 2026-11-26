@@ -110,3 +110,29 @@
   （pthread 路径 + CI 云上实跑）需 Linux/WSL/容器执行五门禁 + threaded 子集。
   本机不可复验，不得声称跨平台通过。
 
+## 2026-11-26 · 测试系统落地补全（设计 §5/§7/§8/§10）
+
+- 新增 `scripts/`（Python 3，CI 与本地同源）：
+  - `scripts/gates/check_error_bookkeeping.py`：13 错误变体集合冻结 + 表↔测试双向核对（L5 §8.2）。
+  - `scripts/gates/check_doc_references.py`：代码/CI/README 引用实存性扫描（L5 §8.3）。
+  - `scripts/gates/mutation_selfcheck.py`：3 类缺陷注入→套件变红→还原复绿（L5 §8.4）。
+  - `scripts/gates/l3_oracle.py`：真机 oracle；缺失时显式 SKIPPED（退出码 78）（L3 §5）。
+  - `scripts/real_device_runner.py`：真机样本 SHA-256 门禁 runner；无样本 SKIPPED（R §5）。
+  - `scripts/smoke_e2e.py`：L4 退出码矩阵 + 三行输出契约自动化（§7）。
+  - `scripts/platform_evidence.py`：A7/W8 平台证据（OS/工具链/计数/冒烟）（§8.6）。
+- `cmd/main/main.mbt`：新增仅测试用的失败注入钩子 `CAMERA2_SMOKE_FORCE_FAIL`（默认行为与三行输出契约不变）。
+- 测试增补（缺口 8–15）：
+  - L1 边界矩阵补 packed frame off/len/ps/16383 与枚举 count/id_len/size_count/65536。
+  - L1 变异算子补 replace/insert/delete（两路径共 2400 变异体）。
+  - P1 图案保真跨多尺寸（320×240 / 640×480 / 1280×720）。
+  - P4 同帧序号跨 grab/marshal 双通道逐字节差分。
+  - A4 pending 队列上限 32 观测。
+  - W3 `frame_orientation` 错线程直接用例（T-W3-3）。
+  - P2 padding 断言改为整行非样本字节全量校验。
+  - 新增 `camera2_l3_test.mbt`：L3 真机差分 `#skip` 占位（不计通过）。
+- 计数：`moon test` **64/64** 通过（原 57 + 新增 7），另有 L3 1 条 `#skip` 单列不计通过。
+- CI：新增 `meta-gates` job 串联上述脚本；L3/R 的退出码 78 显式 SKIPPED 容忍，绝不计通过。
+- 验证（2026-11-26，Windows/MSVC x86_64）：`moon check --deny-warn` / `moon build` /
+  `moon test 64/64` / `moon fmt --check` / `moon info` + 快照 diff 全绿；5 个脚本本机通过
+  （L3/R 返回 78 SKIPPED，单列不通过）。
+

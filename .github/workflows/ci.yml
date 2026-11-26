@@ -121,3 +121,60 @@ jobs:
         shell: bash
         continue-on-error: true
         run: moon clean
+
+  # ==========================================================================
+  # 测试系统设计（docs/2026-11-16-test-system-design.md）脚本层门禁：
+  #   L5 元契约门禁（错误簿记 / 引用实存性 / 变异自检）
+  #   L4 冒烟 E2E（正常 0 + 三行契约；失败非 0 + FAILED 行）
+  #   A7 平台等价证据（Linux 实证：命令 + 日期 + 计数写入 job summary）
+  #   L3 真机 oracle / R 真机 runner（缺失时显式 SKIPPED，退出码 78 容忍）
+  # ==========================================================================
+  meta-gates:
+    name: meta-gates (L3/L4/L5/R/A7)
+    runs-on: ubuntu-latest
+    needs: five-gates
+    steps:
+      - name: Checkout camera2
+        uses: actions/checkout@v5
+
+      - name: Install MoonBit toolchain (latest)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.moon/tmp"
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh -o "$HOME/.moon/tmp/install.sh"
+          bash "$HOME/.moon/tmp/install.sh"
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: "L5 · 错误簿记门禁（13 变体冻结 + 双向核对）"
+        run: python3 scripts/gates/check_error_bookkeeping.py
+
+      - name: "L5 · 引用实存性门禁（防 B17/B18 漂移复发）"
+        run: python3 scripts/gates/check_doc_references.py
+
+      - name: "L5 · 变异自检（3 类缺陷注入→变红→还原复绿）"
+        run: python3 scripts/gates/mutation_selfcheck.py
+
+      - name: "L4 · 冒烟 E2E（退出码矩阵 + 输出契约）"
+        run: python3 scripts/smoke_e2e.py
+
+      - name: "A7 · 平台等价证据（Linux 实证）"
+        run: python3 scripts/platform_evidence.py --github-summary
+
+      - name: "L3 · 真机 oracle（SKIPPED=78 容忍，绝不记通过）"
+        shell: bash
+        run: |
+          set +e
+          python3 scripts/gates/l3_oracle.py
+          code=$?
+          if [ "$code" -eq 78 ]; then echo "L3 oracle SKIPPED (exit 78)"; exit 0; fi
+          exit "$code"
+
+      - name: "R · 真机样本 runner（SKIPPED=78 容忍，样本不入库）"
+        shell: bash
+        run: |
+          set +e
+          python3 scripts/real_device_runner.py
+          code=$?
+          if [ "$code" -eq 78 ]; then echo "R runner SKIPPED (exit 78)"; exit 0; fi
+          exit "$code"
