@@ -193,6 +193,10 @@ typedef struct {
   int32_t closed;         /* close 已逻辑判死（结构体可能延迟释放） */
   int32_t close_pending;  /* 派发期间 close：结构体释放延迟到 pump 收尾 */
   cam_t *close_cam;       /* 延迟释放的 cam */
+  /* ---- 设备事件槽（W6，消费式读取） ---- */
+  int32_t dev_ev_kind; /* 0=none 1=disconnected 2=error */
+  int32_t dev_ev_code;
+  char dev_ev_msg[64];
 } reader_t;
 
 #define MAGIC_CAM 0x43414D32
@@ -1193,6 +1197,45 @@ int32_t mb_camera2_marshal_stats(void *reader, uint8_t *dst, int32_t capacity) {
   return 12;
 }
 
+/* 设备事件轮询（W6，消费式）：打包 i32 kind + i32 code + i32 msg_len + msg bytes。
+ * 读后清空事件槽；无事件返回 kind=0（NoEvent）。容量不足返回 -12。 */
+int32_t mb_camera2_device_event(void *reader, uint8_t *dst, int32_t capacity) {
+  reader_t *r;
+  int32_t kind;
+  int32_t code;
+  int32_t msg_len = 0;
+  int32_t needed;
+  lock();
+  r = lookup_reader(reader);
+  if (r == NULL) {
+    unlock();
+    return -3;
+  }
+  kind = r->dev_ev_kind;
+  code = r->dev_ev_code;
+  if (kind != 0) {
+    msg_len = (int32_t)strlen(r->dev_ev_msg);
+  }
+  needed = 12 + msg_len;
+  if (capacity < needed) {
+    unlock();
+    return -12;
+  }
+  w32(dst, 0, kind);
+  w32(dst, 4, code);
+  w32(dst, 8, msg_len);
+  if (msg_len > 0) {
+    memcpy(dst + 12, r->dev_ev_msg, (size_t)msg_len);
+  }
+  /* 消费式读取：读后清空，第二次轮询得 NoEvent */
+  r->dev_ev_kind = 0;
+  r->dev_ev_code = 0;
+  r->dev_ev_msg[0] = '\0';
+  set_status(ST_OK);
+  unlock();
+  return needed;
+}
+
 /* ================= 桌面 stub 测试替身控制 ================= */
 
 void mb_camera2_stub_reset(void) {
@@ -1407,4 +1450,28 @@ int32_t mb_camera2_stub_marshal_live_events(void) {
   n = g_marshal_live;
   unlock();
   return n;
+}
+
+/* 设备事件注入（W6，测试替身）：kind 0=none 1=disconnected 2=error */
+void mb_camera2_stub_set_device_event(void *reader, int32_t kind, int32_t code) {
+  reader_t *r;
+  const char *msg = "";
+  lock();
+  r = lookup_reader(reader);
+  if (r != NULL) {
+    if (kind == 1) {
+      msg = "camera disconnected";
+    } else if (kind == 2) {
+      msg = "device error";
+    }
+    r->dev_ev_kind = kind;
+    r->dev_ev_code = code;
+    r->dev_ev_msg[0] = '\0';
+    if (msg[0] != '\0') {
+      int32_t len = (int32_t)strlen(msg);
+      memcpy(r->dev_ev_msg, msg, (size_t)len);
+      r->dev_ev_msg[len] = '\0';
+    }
+  }
+  unlock();
 }

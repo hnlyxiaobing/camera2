@@ -41,6 +41,7 @@ pub(all) struct Camera {
 }
 pub fn Camera::clear_on_frame(Self) -> Unit raise CameraError
 pub fn Camera::close(Self) -> Unit raise CameraError
+pub fn Camera::device_event(Self) -> DeviceEvent raise CameraError
 pub fn Camera::frame_orientation(Self) -> FrameOrientation raise CameraError
 pub fn Camera::grab_yuv(Self, Int32) -> YuvFrame raise CameraError
 pub fn Camera::marshal_stats(Self) -> MarshalStats raise CameraError
@@ -85,6 +86,12 @@ pub(all) struct ConfigReport {
   pool_ok : Bool
   rotation_ok : Bool
   mirror_ok : Bool
+}
+
+pub(all) enum DeviceEvent {
+  NoEvent
+  Disconnected(String)
+  DeviceError(Int32, String)
 }
 
 pub(all) enum Facing {

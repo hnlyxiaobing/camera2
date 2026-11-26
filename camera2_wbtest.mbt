@@ -84,6 +84,13 @@ extern "C" fn stub_marshal_pushed(reader : ImageReaderRaw) -> Int32 = "mb_camera
 extern "C" fn stub_marshal_live_events() -> Int32 = "mb_camera2_stub_marshal_live_events"
 
 ///|
+extern "C" fn stub_set_device_event(
+  reader : ImageReaderRaw,
+  kind : Int32,
+  code : Int32,
+) -> Unit = "mb_camera2_stub_set_device_event"
+
+///|
 /// ---- 测试辅助 ----
 
 ///|
@@ -1264,6 +1271,67 @@ test "marshal_stats after close throws AlreadyClosed" {
   let e = expect_camera_error(
     () => Camera::marshal_stats(cam) |> ignore,
     "marshal_stats after close",
+  )
+  assert_true(e is CameraError::AlreadyClosed)
+  assert_eq(stub_live_cameras(), 0)
+}
+
+///|
+/// ---- W6 设备事件轮询通道 ----
+
+///|
+/// W6: 注入断连 → 轮询得 Disconnected，二次轮询 NoEvent（消费式）。
+test "device_event: injected disconnect consumed then NoEvent" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, test_config("0", 320, 240, 2))
+  stub_set_device_event(cam.reader, 1, 0)
+  let ev = Camera::device_event(cam)
+  assert_true(ev is DeviceEvent::Disconnected("camera disconnected"))
+  let ev2 = Camera::device_event(cam)
+  assert_true(ev2 is DeviceEvent::NoEvent)
+  Camera::close(cam)
+  assert_eq(stub_live_cameras(), 0)
+}
+
+///|
+/// W6: 注入设备错误 → 轮询得 DeviceError(code, msg)，二次轮询 NoEvent。
+test "device_event: injected error consumed then NoEvent" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, test_config("0", 320, 240, 2))
+  stub_set_device_event(cam.reader, 2, -7)
+  let ev = Camera::device_event(cam)
+  assert_true(ev is DeviceEvent::DeviceError(-7, "device error"))
+  let ev2 = Camera::device_event(cam)
+  assert_true(ev2 is DeviceEvent::NoEvent)
+  Camera::close(cam)
+  assert_eq(stub_live_cameras(), 0)
+}
+
+///|
+/// W6: 无事件恒 NoEvent（多次轮询均为 NoEvent）。
+test "device_event: no event always NoEvent" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, test_config("0", 320, 240, 2))
+  for _ in 0..<3 {
+    assert_true(Camera::device_event(cam) is DeviceEvent::NoEvent)
+  }
+  Camera::close(cam)
+  assert_eq(stub_live_cameras(), 0)
+}
+
+///|
+/// W6: close 后 device_event → AlreadyClosed。
+test "device_event after close throws AlreadyClosed" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, test_config("0", 320, 240, 2))
+  Camera::close(cam)
+  let e = expect_camera_error(
+    () => Camera::device_event(cam) |> ignore,
+    "device_event after close",
   )
   assert_true(e is CameraError::AlreadyClosed)
   assert_eq(stub_live_cameras(), 0)

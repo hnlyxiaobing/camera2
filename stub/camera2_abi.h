@@ -101,6 +101,9 @@ int32_t mb_camera2_enumerate_raw(void *vm, uint8_t *dst, int32_t capacity);
 int32_t mb_camera2_enumerate_detailed_raw(void *vm, uint8_t *dst,
                                           int32_t capacity);
 
+/* ---------------- 设备事件轮询 shim（W6） ---------------- */
+int32_t mb_camera2_device_event(void *reader, uint8_t *dst, int32_t capacity);
+
 /* ---------------- 桌面 stub 测试替身控制（非真实 ABI） ---------------- */
 void mb_camera2_stub_reset(void);
 void *mb_camera2_stub_fake_vm(void);
@@ -125,5 +128,6 @@ int32_t mb_camera2_stub_marshal_pending(void *reader);
 int32_t mb_camera2_stub_marshal_dropped(void *reader);
 int32_t mb_camera2_stub_marshal_pushed(void *reader);
 int32_t mb_camera2_stub_marshal_live_events(void);
+void mb_camera2_stub_set_device_event(void *reader, int32_t kind, int32_t code);
 
 #endif /* CAMERA2_ABI_H */

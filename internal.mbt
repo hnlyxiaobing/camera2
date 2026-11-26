@@ -59,6 +59,16 @@ extern "C" fn mb_camera2_marshal_stats(
 ) -> Int32 = "mb_camera2_marshal_stats"
 
 ///|
+/// 设备事件轮询（W6）：打包 i32 kind + i32 code + i32 msg_len + msg 字节，
+/// 消费式读取（读后清空）。
+#borrow(dst)
+extern "C" fn mb_camera2_device_event(
+  reader : ImageReaderRaw,
+  dst : FixedArray[Byte],
+  capacity : Int32,
+) -> Int32 = "mb_camera2_device_event"
+
+///|
 /// 小端读取 4 字节为无符号 32 位位型。
 fn read_u32_le(buf : FixedArray[Byte], off : Int32) -> UInt64 {
   let b0 = buf[off].to_uint64()
@@ -500,5 +510,37 @@ fn parse_marshal_stats(buf : FixedArray[Byte]) -> MarshalStats {
     pending: read_i32_le(buf, 0),
     dropped: read_i32_le(buf, 4),
     pushed: read_i32_le(buf, 8),
+  }
+}
+
+///|
+/// 解析设备事件打包（W6）：i32 kind + i32 code + i32 msg_len + msg 字节。
+/// 畸形缓冲抛 `UnsupportedFormat`（fail-closed）。
+fn parse_device_event(
+  buf : FixedArray[Byte],
+  written : Int32,
+) -> DeviceEvent raise CameraError {
+  if written < 12 {
+    raise CameraError::UnsupportedFormat("malformed device event buffer")
+  }
+  let kind = read_i32_le(buf, 0)
+  let code = read_i32_le(buf, 4)
+  let msg_len = read_i32_le(buf, 8)
+  if msg_len < 0 || 12 + msg_len > written {
+    raise CameraError::UnsupportedFormat("malformed device event buffer")
+  }
+  if kind == 0 {
+    DeviceEvent::NoEvent
+  } else {
+    let msg = @utf8.decode_lossy(
+      Bytes::makei(msg_len, i => buf[12 + i]).exact_view(),
+    )
+    if kind == 1 {
+      DeviceEvent::Disconnected(msg)
+    } else if kind == 2 {
+      DeviceEvent::DeviceError(code, msg)
+    } else {
+      raise CameraError::UnsupportedFormat("malformed device event buffer")
+    }
   }
 }

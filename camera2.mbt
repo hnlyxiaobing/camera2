@@ -141,6 +141,17 @@ pub(all) struct MarshalStats {
 }
 
 ///|
+/// 设备异步事件（W6，**值类型 enum，非 suberror**——不触碰错误变体冻结）。
+/// 轮询语义：`Camera::device_event` 每次调用返回当前事件并消费（读后清空），
+/// 无事件返回 `NoEvent`。`Disconnected` / `DeviceError` 模拟 Camera2
+/// `onDisconnected` / `onError`，但不引入新回调线程复杂度。
+pub(all) enum DeviceEvent {
+  NoEvent
+  Disconnected(String)
+  DeviceError(Int32, String)
+}
+
+///|
 /// MoonBit 侧相机包装值；`handle` 为 C 侧裸指针。
 /// `state` 为打开状态快照（API 冻结前收紧后仅 `Open`）；重复 open/close 的存活
 /// 裁决由 C 侧会话注册表（`ensure_session`）完成，不依赖该字段的分支。
@@ -478,6 +489,22 @@ pub fn Camera::marshal_stats(self : Camera) -> MarshalStats raise CameraError {
     raise pump_error(ret, "Camera::marshal_stats")
   }
   parse_marshal_stats(dst)
+}
+
+///|
+/// 轮询设备异步事件（W6）：断连 / 设备错误以**值类型**返回，读后消费
+/// （第二次轮询得 `NoEvent`）。线程：owner 线程；会话未存活拒绝操作
+/// （`AlreadyClosed` / `JniThreadNotAttached`）。不新增错误变体。
+pub fn Camera::device_event(self : Camera) -> DeviceEvent raise CameraError {
+  ensure_session(self.handle, self.reader)
+  ensure_owner(self.owner_thread_id)
+  let capacity = 128
+  let dst = FixedArray::make(capacity, b'\x00')
+  let ret = mb_camera2_device_event(self.reader, dst, capacity)
+  if ret < 0 {
+    raise open_error(ret, "Camera::device_event", 0, 0)
+  }
+  parse_device_event(dst, ret)
 }
 
 ///|
