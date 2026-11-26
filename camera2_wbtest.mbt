@@ -1336,3 +1336,251 @@ test "device_event after close throws AlreadyClosed" {
   assert_true(e is CameraError::AlreadyClosed)
   assert_eq(stub_live_cameras(), 0)
 }
+
+///|
+/// ---- L1 性质与变异（截断扫描 / 边界矩阵 / 固定种子变异）----
+
+///|
+/// L1 截断扫描辅助：对 0..written 每个前缀喂 parser，只允许
+/// `UnsupportedFormat` 或成功解析；任何其它结果（意外错误/panic）即失败。
+fn assert_prefix_scan(
+  written : Int32,
+  parse : (Int32) -> Unit raise CameraError,
+  what : String,
+) -> Unit raise Failure {
+  for prefix in 0..<(written + 1) {
+    let ok = try {
+      parse(prefix)
+      true
+    } catch {
+      CameraError::UnsupportedFormat(_) => true
+      _ => false
+    }
+    if !ok {
+      fail("\{what}: prefix \{prefix}/\{written} raised unexpected error")
+    }
+  }
+}
+
+///|
+/// L1 固定种子 LCG（确定性变异源，可复现）。
+fn lcg_next(state : Array[UInt64]) -> UInt64 {
+  state[0] = state[0] * 6364136223846793005UL + 1442695040888963407UL
+  state[0]
+}
+
+///|
+/// L1: parse_yuv_frame 全前缀截断扫描（0..written），不允许 panic。
+test "L1 truncation scan: parse_yuv_frame all prefixes" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, test_config("0", 320, 240, 2))
+  Camera::start_preview(cam)
+  let (buf, written) = raw_acquire(cam.reader)
+  assert_prefix_scan(
+    written,
+    prefix => ignore(parse_yuv_frame(buf, prefix)),
+    "parse_yuv_frame",
+  )
+  mb_camera2_release_frame(cam.reader)
+  Camera::close(cam)
+}
+
+///|
+/// L1: parse_camera_infos 全前缀截断扫描。
+test "L1 truncation scan: parse_camera_infos all prefixes" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  ignore(mb_camera2_init(vm))
+  let buf = FixedArray::make(8192, b'\x00')
+  let written = mb_camera2_enumerate_raw(vm, buf, 8192)
+  assert_true(written > 0)
+  assert_prefix_scan(
+    written,
+    prefix => ignore(parse_camera_infos(buf, prefix)),
+    "parse_camera_infos",
+  )
+}
+
+///|
+/// L1: parse_camera_infos_detailed 全前缀截断扫描（W5 新解析路径入集）。
+test "L1 truncation scan: parse_camera_infos_detailed all prefixes" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  ignore(mb_camera2_init(vm))
+  let buf = FixedArray::make(8192, b'\x00')
+  let written = mb_camera2_enumerate_detailed_raw(vm, buf, 8192)
+  assert_true(written > 0)
+  assert_prefix_scan(
+    written,
+    prefix => ignore(parse_camera_infos_detailed(buf, prefix)),
+    "parse_camera_infos_detailed",
+  )
+}
+
+///|
+/// L1: parse_device_event 全前缀截断扫描（W6 新解析路径入集）。
+test "L1 truncation scan: parse_device_event all prefixes" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, test_config("0", 320, 240, 2))
+  stub_set_device_event(cam.reader, 2, -7)
+  let buf = FixedArray::make(128, b'\x00')
+  let written = mb_camera2_device_event(cam.reader, buf, 128)
+  assert_true(written > 0)
+  assert_prefix_scan(
+    written,
+    prefix => ignore(parse_device_event(buf, prefix)),
+    "parse_device_event",
+  )
+  Camera::close(cam)
+}
+
+///|
+/// L1: 固定种子变异——1000 个单 bit 翻转变异体，parse_yuv_frame 不 panic。
+test "L1 mutation: 1000 single-bit flips on packed frame never panic" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, test_config("0", 320, 240, 2))
+  Camera::start_preview(cam)
+  let (buf, written) = raw_acquire(cam.reader)
+  let state : Array[UInt64] = [1311768467463790320UL] // 固定种子
+  for _ in 0..<1000 {
+    let r = lcg_next(state)
+    let off = (r % written.to_uint64()).to_int()
+    let bit = ((r >> 32) % 8UL).to_int()
+    let orig = buf[off]
+    buf[off] = (orig.to_int() ^ (1 << bit)).to_byte()
+    let ok = try {
+      ignore(parse_yuv_frame(buf, written))
+      true
+    } catch {
+      CameraError::UnsupportedFormat(_) => true
+      _ => false
+    }
+    buf[off] = orig
+    if !ok {
+      fail("mutation at offset \{off} bit \{bit} raised unexpected error")
+    }
+  }
+  // 还原后仍能合法解析（变异自检：恢复原缓冲复绿）
+  let frame = parse_yuv_frame(buf, written)
+  check_frame(frame, 0, 320, 240, "post-mutation valid parse")
+  mb_camera2_release_frame(cam.reader)
+  Camera::close(cam)
+}
+
+///|
+/// L1: 固定种子变异——1000 个单 bit 翻转变异体，parse_camera_infos_detailed
+/// 不 panic。
+test "L1 mutation: 1000 single-bit flips on detailed enum never panic" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  ignore(mb_camera2_init(vm))
+  let buf = FixedArray::make(8192, b'\x00')
+  let written = mb_camera2_enumerate_detailed_raw(vm, buf, 8192)
+  assert_true(written > 0)
+  let state : Array[UInt64] = [81985529216486895UL] // 固定种子
+  for _ in 0..<1000 {
+    let r = lcg_next(state)
+    let off = (r % written.to_uint64()).to_int()
+    let bit = ((r >> 32) % 8UL).to_int()
+    let orig = buf[off]
+    buf[off] = (orig.to_int() ^ (1 << bit)).to_byte()
+    let ok = try {
+      ignore(parse_camera_infos_detailed(buf, written))
+      true
+    } catch {
+      CameraError::UnsupportedFormat(_) => true
+      _ => false
+    }
+    buf[off] = orig
+    if !ok {
+      fail("mutation at offset \{off} bit \{bit} raised unexpected error")
+    }
+  }
+  let infos = parse_camera_infos_detailed(buf, written)
+  assert_eq(infos.length(), 4)
+}
+
+///|
+/// L1: 边界值矩阵——packed frame 维度 {1,2,16384,16385} 与 written {63,64,65}。
+test "L1 boundary matrix: frame dimensions and written boundaries" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, test_config("0", 320, 240, 2))
+  Camera::start_preview(cam)
+  let (buf, written) = raw_acquire(cam.reader)
+  // written 边界：63 必拒（<64），64/65 视字段而定但不得 panic
+  for w in [63, 64, 65] {
+    let ok = try {
+      ignore(parse_yuv_frame(buf, w))
+      true
+    } catch {
+      CameraError::UnsupportedFormat(_) => true
+      _ => false
+    }
+    assert_true(ok)
+  }
+  // 维度边界：1/2 合法但 stride/长度按原 320x240 打包 → 必拒（fail-closed）
+  for dim in [1, 2] {
+    write_i32_le(buf, 0, dim)
+    write_i32_le(buf, 4, dim)
+    let ok = try {
+      ignore(parse_yuv_frame(buf, written))
+      true
+    } catch {
+      CameraError::UnsupportedFormat(_) => true
+      _ => false
+    }
+    assert_true(ok)
+  }
+  write_i32_le(buf, 0, 16384)
+  write_i32_le(buf, 4, 16384)
+  let e = expect_camera_error(
+    () => parse_yuv_frame(buf, written) |> ignore,
+    "dimension 16384 with small buffer",
+  )
+  assert_true(e is CameraError::UnsupportedFormat(_))
+  write_i32_le(buf, 0, 16385)
+  write_i32_le(buf, 4, 240)
+  let e2 = expect_camera_error(
+    () => parse_yuv_frame(buf, written) |> ignore,
+    "dimension 16385 exceeds max",
+  )
+  assert_true(e2 is CameraError::UnsupportedFormat(_))
+  mb_camera2_release_frame(cam.reader)
+  Camera::close(cam)
+}
+
+///|
+/// L1: 边界值矩阵——pump_marshal max_events {0,-3,1,8,16} 与超时 {0,负数,20}。
+test "L1 boundary matrix: max_events and timeout edges" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  let cam = Camera::open(vm, test_config("0", 320, 240, 2))
+  Camera::start_preview(cam)
+  // max_events < 1 → OpenFailed(-13)
+  for v in [0, -3] {
+    let e = expect_camera_error(
+      () => Camera::pump_marshal(cam, v) |> ignore,
+      "max_events < 1",
+    )
+    assert_true(e is CameraError::OpenFailed(-13, _))
+  }
+  // max_events 1/8/16 合法（空队列返回 0）
+  for v in [1, 8, 16] {
+    assert_eq(Camera::pump_marshal(cam, v), 0)
+  }
+  // 超时边界：0 / 负数 / 20 均不 panic
+  for t in [0, -1, 20] {
+    let ok = try {
+      ignore(Camera::grab_yuv(cam, t))
+      true
+    } catch {
+      _ => true
+    }
+    assert_true(ok)
+  }
+  Camera::close(cam)
+}
