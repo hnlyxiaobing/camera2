@@ -81,6 +81,19 @@ pub(all) struct CameraInfo {
 }
 
 ///|
+/// 相机元数据详细快照（W5，纯加法）：现有 `CameraInfo` 深度 +
+/// `sensor_orientation_degrees`（∈{0,90,180,270}）与 `supports_flash`。
+/// 对齐 camera2ndk characteristics 的最小实用子集（B3 深度缺口）。
+pub(all) struct CameraInfoDetailed {
+  id : String
+  facing : Facing
+  supported_sizes : Array[FrameSize]
+  supports_yuv420888 : Bool
+  sensor_orientation_degrees : Int32
+  supports_flash : Bool
+}
+
+///|
 pub(all) enum Facing {
   Front
   Back
@@ -533,6 +546,42 @@ pub fn enumerate_cameras(vm : JavaVMPtr) -> Array[CameraInfo] raise CameraError 
     raise open_error(ret, "enumerate_cameras: mb_camera2_enumerate_raw", 0, 0)
   } else {
     parse_camera_infos(dst, ret)
+  }
+}
+
+///|
+/// 枚举可用相机（**详细快照**，W5 纯加法）：现有枚举字段 +
+/// `sensor_orientation_degrees` / `supports_flash`（对齐 camera2ndk
+/// characteristics 最小实用子集）。不改 `enumerate_cameras` 语义。
+/// 线程：须在 JNI 会话已附着的线程调用；未附着抛 `JniThreadNotAttached`。
+pub fn enumerate_cameras_detailed(
+  vm : JavaVMPtr,
+) -> Array[CameraInfoDetailed] raise CameraError {
+  let init_status = mb_camera2_init(vm)
+  if init_status != 0 {
+    raise open_error(
+      init_status, "enumerate_cameras_detailed: mb_camera2_init", 0, 0,
+    )
+  }
+  let capacity = 8192
+  let dst = FixedArray::make(capacity, b'\x00')
+  let ret = mb_camera2_enumerate_detailed_raw(vm, dst, capacity)
+  if ret == -12 {
+    let big = FixedArray::make(65536, b'\x00')
+    let ret2 = mb_camera2_enumerate_detailed_raw(vm, big, 65536)
+    if ret2 < 0 {
+      raise open_error(
+        ret2, "enumerate_cameras_detailed: mb_camera2_enumerate_detailed_raw", 0,
+        0,
+      )
+    }
+    parse_camera_infos_detailed(big, ret2)
+  } else if ret < 0 {
+    raise open_error(
+      ret, "enumerate_cameras_detailed: mb_camera2_enumerate_detailed_raw", 0, 0,
+    )
+  } else {
+    parse_camera_infos_detailed(dst, ret)
   }
 }
 

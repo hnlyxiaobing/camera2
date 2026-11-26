@@ -723,6 +723,117 @@ test "parse_camera_infos rejects malformed enumeration buffers" {
 }
 
 ///|
+/// ---- W5 详细枚举能力快照 ----
+
+///|
+/// W5: enumerate_cameras_detailed 4 台设备逐字段断言（sensor 朝向 + 闪光灯）。
+test "enumerate_cameras_detailed: 4 devices full field snapshot" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  ignore(mb_camera2_init(vm))
+  let infos = enumerate_cameras_detailed(vm)
+  assert_eq(infos.length(), 4)
+  // 设备 "0"：Back, YUV, 3 尺寸, sensor 90, flash
+  assert_eq(infos[0].id, "0")
+  assert_true(infos[0].facing is Facing::Back)
+  assert_eq(infos[0].supported_sizes.length(), 3)
+  assert_eq(infos[0].supports_yuv420888, true)
+  assert_eq(infos[0].sensor_orientation_degrees, 90)
+  assert_eq(infos[0].supports_flash, true)
+  assert_eq(infos[0].supported_sizes[0].width, 1280)
+  assert_eq(infos[0].supported_sizes[0].height, 720)
+  // 设备 "1"：Front, YUV, 1 尺寸, sensor 270, 无 flash
+  assert_eq(infos[1].id, "1")
+  assert_true(infos[1].facing is Facing::Front)
+  assert_eq(infos[1].supported_sizes.length(), 1)
+  assert_eq(infos[1].supports_yuv420888, true)
+  assert_eq(infos[1].sensor_orientation_degrees, 270)
+  assert_eq(infos[1].supports_flash, false)
+  // 设备 "2"：External, YUV, 2 尺寸, sensor 0, 无 flash
+  assert_eq(infos[2].id, "2")
+  assert_true(infos[2].facing is Facing::External)
+  assert_eq(infos[2].supported_sizes.length(), 2)
+  assert_eq(infos[2].supports_yuv420888, true)
+  assert_eq(infos[2].sensor_orientation_degrees, 0)
+  assert_eq(infos[2].supports_flash, false)
+  // 设备 "3"：Back, 不支持 YUV, 1 尺寸, sensor 90, flash
+  assert_eq(infos[3].id, "3")
+  assert_true(infos[3].facing is Facing::Back)
+  assert_eq(infos[3].supported_sizes.length(), 1)
+  assert_eq(infos[3].supports_yuv420888, false)
+  assert_eq(infos[3].sensor_orientation_degrees, 90)
+  assert_eq(infos[3].supports_flash, true)
+}
+
+///|
+/// W5: 旧 enumerate_cameras 输出零变化（防火墙 I10）：4 台设备字段不变。
+test "enumerate_cameras unchanged by W5 (old semantics firewall)" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  ignore(mb_camera2_init(vm))
+  let infos = enumerate_cameras(vm)
+  assert_eq(infos.length(), 4)
+  assert_eq(infos[0].id, "0")
+  assert_true(infos[0].facing is Facing::Back)
+  assert_eq(infos[0].supported_sizes.length(), 3)
+  assert_eq(infos[0].supports_yuv420888, true)
+  assert_eq(infos[3].id, "3")
+  assert_eq(infos[3].supports_yuv420888, false)
+}
+
+///|
+/// W5: parse_camera_infos_detailed 拒绝 5 类畸形缓冲（截断/count/facing/
+/// sensor 朝向/零维度），合法缓冲解析成功。
+test "parse_camera_infos_detailed rejects 5 malformed classes" {
+  stub_reset()
+  let vm = stub_fake_vm()
+  ignore(mb_camera2_init(vm))
+  let buf = FixedArray::make(8192, b'\x00')
+  let written = mb_camera2_enumerate_detailed_raw(vm, buf, 8192)
+  assert_true(written > 0)
+  // 合法缓冲解析成功
+  let infos = parse_camera_infos_detailed(buf, written)
+  assert_eq(infos.length(), 4)
+  // 1) 截断（written 过短）
+  let e1 = expect_camera_error(
+    () => parse_camera_infos_detailed(buf, 6) |> ignore,
+    "truncated detailed enum",
+  )
+  assert_true(e1 is CameraError::UnsupportedFormat(_))
+  // 2) 非法 count
+  write_i32_le(buf, 0, 999)
+  let e2 = expect_camera_error(
+    () => parse_camera_infos_detailed(buf, written) |> ignore,
+    "bad count",
+  )
+  assert_true(e2 is CameraError::UnsupportedFormat(_))
+  write_i32_le(buf, 0, 4)
+  // 3) 非法 facing（第一台：count(4)+id_len(4)+id"0"(1)=偏移 9）
+  write_i32_le(buf, 9, 7)
+  let e3 = expect_camera_error(
+    () => parse_camera_infos_detailed(buf, written) |> ignore,
+    "bad facing",
+  )
+  assert_true(e3 is CameraError::UnsupportedFormat(_))
+  write_i32_le(buf, 9, 1)
+  // 4) 非法 sensor_orientation（第一台 offset 45 = 4+4+1+12+24）
+  write_i32_le(buf, 45, 45)
+  let e4 = expect_camera_error(
+    () => parse_camera_infos_detailed(buf, written) |> ignore,
+    "bad sensor orientation",
+  )
+  assert_true(e4 is CameraError::UnsupportedFormat(_))
+  write_i32_le(buf, 45, 90)
+  // 5) 零维度（第一台第一个 size 的 width 在 offset 21）
+  write_i32_le(buf, 21, 0)
+  let e5 = expect_camera_error(
+    () => parse_camera_infos_detailed(buf, written) |> ignore,
+    "zero dimension",
+  )
+  assert_true(e5 is CameraError::UnsupportedFormat(_))
+}
+
+///|
 /// ---- R4 marshal 层：并发 / 竞态 / 错误路径 ----
 
 ///|

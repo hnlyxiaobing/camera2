@@ -38,6 +38,17 @@ extern "C" fn mb_camera2_enumerate_raw(
 ) -> Int32 = "mb_camera2_enumerate_raw"
 
 ///|
+/// 打包详细枚举（W5，小端）：现有枚举格式 + 每台追加 2×i32
+/// （sensor_orientation_degrees、supports_flash）。
+/// 返回写入字节数；负数为状态码（-12 = 容量不足）。
+#borrow(dst)
+extern "C" fn mb_camera2_enumerate_detailed_raw(
+  vm : JavaVMPtr,
+  dst : FixedArray[Byte],
+  capacity : Int32,
+) -> Int32 = "mb_camera2_enumerate_detailed_raw"
+
+///|
 /// marshal 队列记账（W4）：定长 12 字节 3×i32 小端打包（pending/dropped/pushed），
 /// 一次取走，无需两段式。
 #borrow(dst)
@@ -314,6 +325,105 @@ fn parse_camera_infos(
       facing,
       supported_sizes: sizes,
       supports_yuv420888: supports != 0,
+    })
+  }
+  out
+}
+
+///|
+/// 解析打包详细枚举为 `CameraInfoDetailed`（W5）；边界/取值非法抛
+/// `UnsupportedFormat`（与 `parse_camera_infos` 同构：count/id_len/facing/
+/// size_count/维度校验 + sensor_orientation ∈ {0,90,180,270}）。
+fn parse_camera_infos_detailed(
+  buf : FixedArray[Byte],
+  written : Int32,
+) -> Array[CameraInfoDetailed] raise CameraError {
+  if written < 4 {
+    raise CameraError::UnsupportedFormat(
+      "malformed detailed camera enumeration buffer",
+    )
+  }
+  let count = read_i32_le(buf, 0)
+  if count < 0 || count > 64 {
+    raise CameraError::UnsupportedFormat(
+      "malformed detailed camera enumeration buffer",
+    )
+  }
+  let out : Array[CameraInfoDetailed] = []
+  let mut cur = 4
+  for _ in 0..<count {
+    if cur + 4 > written {
+      raise CameraError::UnsupportedFormat(
+        "malformed detailed camera enumeration buffer",
+      )
+    }
+    let id_len = read_i32_le(buf, cur)
+    cur = cur + 4
+    if id_len < 0 || id_len > 255 || cur + id_len + 12 > written {
+      raise CameraError::UnsupportedFormat(
+        "malformed detailed camera enumeration buffer",
+      )
+    }
+    let id = @utf8.decode_lossy(
+      Bytes::makei(id_len, i => buf[cur + i]).exact_view(),
+    )
+    cur = cur + id_len
+    let facing_i = read_i32_le(buf, cur)
+    let supports = read_i32_le(buf, cur + 4)
+    let size_count = read_i32_le(buf, cur + 8)
+    cur = cur + 12
+    if size_count < 0 || size_count > 64 || cur + size_count * 8 > written {
+      raise CameraError::UnsupportedFormat(
+        "malformed detailed camera enumeration buffer",
+      )
+    }
+    let facing = if facing_i == 0 {
+      Facing::Front
+    } else if facing_i == 1 {
+      Facing::Back
+    } else if facing_i == 2 {
+      Facing::External
+    } else {
+      raise CameraError::UnsupportedFormat(
+        "malformed detailed camera enumeration buffer",
+      )
+    }
+    let sizes : Array[FrameSize] = []
+    for _ in 0..<size_count {
+      let w = read_i32_le(buf, cur)
+      let h = read_i32_le(buf, cur + 4)
+      cur = cur + 8
+      if w <= 0 || h <= 0 {
+        raise CameraError::UnsupportedFormat(
+          "malformed detailed camera enumeration buffer",
+        )
+      }
+      sizes.push(FrameSize::{ width: w, height: h, })
+    }
+    // 每台追加 2×i32：sensor_orientation + supports_flash
+    if cur + 8 > written {
+      raise CameraError::UnsupportedFormat(
+        "malformed detailed camera enumeration buffer",
+      )
+    }
+    let sensor_orientation = read_i32_le(buf, cur)
+    let supports_flash = read_i32_le(buf, cur + 4)
+    cur = cur + 8
+    if sensor_orientation != 0 &&
+      sensor_orientation != 90 &&
+      sensor_orientation != 180 &&
+      sensor_orientation != 270 {
+      raise CameraError::UnsupportedFormat(
+        "malformed detailed camera enumeration buffer",
+      )
+    }
+    out.push(CameraInfoDetailed::{
+      id,
+      facing,
+      supported_sizes: sizes,
+      supports_yuv420888: supports != 0,
+      sensor_orientation_degrees: sensor_orientation,
+      supports_flash: supports_flash != 0,
     })
   }
   out

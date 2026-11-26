@@ -97,6 +97,10 @@ uint64_t mb_camera2_current_thread_id(void);
 int32_t mb_camera2_session_alive(void *camera, void *reader);
 int32_t mb_camera2_enumerate_raw(void *vm, uint8_t *dst, int32_t capacity);
 
+/* ---------------- 详细枚举 shim（W5） ---------------- */
+int32_t mb_camera2_enumerate_detailed_raw(void *vm, uint8_t *dst,
+                                          int32_t capacity);
+
 /* ---------------- 桌面 stub 测试替身控制（非真实 ABI） ---------------- */
 void mb_camera2_stub_reset(void);
 void *mb_camera2_stub_fake_vm(void);

@@ -133,13 +133,15 @@ typedef struct {
   int32_t supports_yuv;
   int32_t size_count;
   int32_t sizes[4][2];
+  int32_t sensor_orientation; /* W5：确定性常量（模拟 SensorOrientationDegrees） */
+  int32_t supports_flash;     /* W5：0/1（模拟 FLASH_INFO_AVAILABLE） */
 } device_t;
 
 static const device_t g_devices[MAX_DEVICES] = {
-    {"0", 1, 1, 3, {{1280, 720}, {640, 480}, {320, 240}}},
-    {"1", 0, 1, 1, {{640, 480}, {0, 0}, {0, 0}, {0, 0}}},
-    {"2", 2, 1, 2, {{1280, 720}, {640, 480}, {0, 0}, {0, 0}}},
-    {"3", 1, 0, 1, {{1920, 1080}, {0, 0}, {0, 0}, {0, 0}}},
+    {"0", 1, 1, 3, {{1280, 720}, {640, 480}, {320, 240}}, 90, 1},
+    {"1", 0, 1, 1, {{640, 480}, {0, 0}, {0, 0}, {0, 0}}, 270, 0},
+    {"2", 2, 1, 2, {{1280, 720}, {640, 480}, {0, 0}, {0, 0}}, 0, 0},
+    {"3", 1, 0, 1, {{1920, 1080}, {0, 0}, {0, 0}, {0, 0}}, 90, 1},
 };
 
 /* ---------------- 会话对象 ---------------- */
@@ -971,6 +973,71 @@ int32_t mb_camera2_enumerate_raw(void *vm, uint8_t *dst, int32_t capacity) {
       w32(dst, off, g_devices[i].sizes[s][1]);
       off += 4;
     }
+  }
+  set_status(ST_OK);
+  unlock();
+  return off;
+
+done:
+  set_status(st);
+  unlock();
+  return st;
+}
+
+/* 打包详细枚举（W5，小端）：现有枚举格式 + 每台追加 2×i32
+ * （sensor_orientation_degrees、supports_flash）。
+ * i32 count; per camera: i32 id_len, id bytes, i32 facing, i32 supports_yuv,
+ * i32 size_count, size_count * {i32 w, i32 h}, i32 sensor_orientation, i32 flash */
+int32_t mb_camera2_enumerate_detailed_raw(void *vm, uint8_t *dst,
+                                           int32_t capacity) {
+  int32_t needed = 4;
+  int32_t off;
+  int32_t i;
+  int32_t s;
+  int32_t st = ST_OK;
+
+  lock();
+  if (g_unattached) {
+    st = ST_NOT_ATTACHED;
+    goto done;
+  }
+  if (vm == NULL || g_vm != vm) {
+    st = ST_INVALID_ARG;
+    goto done;
+  }
+  for (i = 0; i < MAX_DEVICES; i++) {
+    needed += 16 + (int32_t)strlen(g_devices[i].id) +
+              g_devices[i].size_count * 8 + 8;
+  }
+  if (capacity < needed) {
+    st = ST_CAPACITY;
+    goto done;
+  }
+  off = 0;
+  w32(dst, off, MAX_DEVICES);
+  off += 4;
+  for (i = 0; i < MAX_DEVICES; i++) {
+    int32_t id_len = (int32_t)strlen(g_devices[i].id);
+    w32(dst, off, id_len);
+    off += 4;
+    memcpy(dst + off, g_devices[i].id, (size_t)id_len);
+    off += id_len;
+    w32(dst, off, g_devices[i].facing);
+    off += 4;
+    w32(dst, off, g_devices[i].supports_yuv);
+    off += 4;
+    w32(dst, off, g_devices[i].size_count);
+    off += 4;
+    for (s = 0; s < g_devices[i].size_count; s++) {
+      w32(dst, off, g_devices[i].sizes[s][0]);
+      off += 4;
+      w32(dst, off, g_devices[i].sizes[s][1]);
+      off += 4;
+    }
+    w32(dst, off, g_devices[i].sensor_orientation);
+    off += 4;
+    w32(dst, off, g_devices[i].supports_flash);
+    off += 4;
   }
   set_status(ST_OK);
   unlock();

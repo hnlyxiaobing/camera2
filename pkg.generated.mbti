@@ -8,6 +8,8 @@ import {
 // Values
 pub fn enumerate_cameras(JavaVMPtr) -> Array[CameraInfo] raise CameraError
 
+pub fn enumerate_cameras_detailed(JavaVMPtr) -> Array[CameraInfoDetailed] raise CameraError
+
 pub fn validate_camera_config(CameraConfig) -> ConfigReport
 
 // Errors
@@ -63,6 +65,15 @@ pub(all) struct CameraInfo {
   facing : Facing
   supported_sizes : Array[FrameSize]
   supports_yuv420888 : Bool
+}
+
+pub(all) struct CameraInfoDetailed {
+  id : String
+  facing : Facing
+  supported_sizes : Array[FrameSize]
+  supports_yuv420888 : Bool
+  sensor_orientation_degrees : Int32
+  supports_flash : Bool
 }
 
 pub(all) enum CameraState {
