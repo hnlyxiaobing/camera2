@@ -156,7 +156,8 @@ pub(open) trait FrameSource {
 /// ---- 外部 C shim 声明（**包私有，非公共 API**；API 冻结前移出公开面）----
 /// 符号由 `stub/camera2_stub.c`（桌面 stub，当前阶段）提供；
 /// 后续真实对接阶段由 Java 侧 + 真实 JNI `native-stub` 提供同名符号。
-/// 可见性：9 个 `mb_camera2_*` 均为**私有实现 ABI**（不再出现在公开快照），
+/// 可见性：15 个 `mb_camera2_*`（9 核心 + 2 marshal + 4 internal）均为**私有实现 ABI**
+/// （不再出现在公开快照），
 /// MoonBit 层只经 `Camera::{open,start_preview,grab_yuv,on_frame,clear_on_frame,close}`
 /// 与 `enumerate_cameras` 调用；符号名与签名不变，真实对接无需改 ABI。
 /// ABI：Int→int32_t、UInt64→uint64_t、Unit→void、Bytes/FixedArray[Byte]→uint8_t*、

@@ -859,7 +859,8 @@ test "marshal: clear/replace/grab inside callback are safe (deferred release)" {
     ignore(Camera::grab_yuv(cam, 50)) catch {
       _ => ()
     }
-    // 回调内替换注册：旧闭包正在执行，RC 由派发前 incref 保护
+    // 回调内替换注册：旧闭包正在执行，borrow 约定下 cb(closure) 不消费引用，
+    // 替换由 set 的 decref 释放旧闭包、不造成双重释放
     Camera::on_frame(cam, fn(_g) { second[0] = second[0] + 1 }) catch {
       _ => ()
     }

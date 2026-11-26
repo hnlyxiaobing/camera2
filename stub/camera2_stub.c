@@ -8,8 +8,8 @@
  *   - 相机会话句柄 + ImageReader 缓冲池（max_buffers 张在飞即耗尽）；
  *   - 可配置帧序列（帧预算、投递间隔、确定性像素图案、非紧凑 stride）；
  *   - 帧回调二元组 (FuncRef + #owned closure)：保存、成对持有/释放，
- *     注销/替换/关闭时 moonbit_decref；每次调用前 moonbit_incref（callee 按
- *     owned 约定在作用域末 decref 一次）；
+ *     注销/替换/关闭时 moonbit_decref（borrow 调用约定：派发 cb(closure)
+ *     不消费引用，#owned 的唯一释放点在 clear/close 的 decref）；
  *   - **回调 marshal 层（R4，本仓库线程与回调所有权决策）**：投递线程
  *     （threaded 模式的独立线程）**只做浅拷贝入队**——打包帧 malloc 副本入
  *     有界 marshal 队列（满则丢最旧 + 计数），**绝不执行 MoonBit 闭包**；
@@ -870,8 +870,8 @@ void mb_camera2_close(void *camera, void *reader) {
     }
     if (r->dispatch_depth > 0) {
       /* 派发期间 close（回调内 close / 竞态）：结构体释放延迟到 pump 收尾，
-       * 防止闭包返回后 UAF；旧闭包的 decref 可立即执行——派发前的
-       * moonbit_incref 在整次调用期间持有引用（见 dispatch 增引用约定）。 */
+       * 防止闭包返回后 UAF；旧闭包的 decref 可立即执行——borrow 约定下
+       * cb(closure) 不消费引用，#owned 的唯一释放点在 clear/close 的 decref。 */
       r->close_pending = 1;
       r->close_cam = cam;
       defer = 1;
@@ -985,8 +985,8 @@ done:
 /* ================= 回调 marshal 层（R4，本仓库线程与回调所有权决策） ================= */
 
 /* owner 线程 pump：同步派发 marshal 队列中的帧回调。
- * - 每事件恰好调用一次已注册二元组 (cb, closure)（owned 调用约定：调用前
- *   moonbit_incref，callee 作用域末 decref）；无注册回调时事件丢弃排水。
+ * - 每事件恰好调用一次已注册二元组 (cb, closure)（borrow 调用约定：cb(closure)
+ *   不消费引用，#owned 的唯一释放点在 clear/close 的 decref）；无注册回调时事件丢弃排水。
  * - 派发期间释放全局锁（回调可安全重入 acquire / set / clear / close）；
  *   重入 pump 由 dispatch_depth 拒绝（-15 → CameraError::MarshalReentrant）。
  * - 派发期间 close：结构体延迟释放（close_pending），收尾统一 teardown。
