@@ -3,7 +3,7 @@
 > 建立：2026-11-16 ｜ 状态：设计生效，随开发文档逐包落地 ｜ 适用仓库：本仓库（独立自包含）
 > 配套文档：[2026-11-16-camera2-benchmark-dev-plan.md](2026-11-16-camera2-benchmark-dev-plan.md)（`T-W*-*` 验收 ID 一一对应；B# 现状证据出自该文档 §0.2）
 > 基线实测（2026-11-26，Windows/MSVC x86_64）：`moon test` **64/64**（W1–W6 + L1 + 缺口补全后；
-> L3 真机差分 1 条 `#skip` 单列、不计通过；起始基线 31/31）；五门禁全绿、mbti 快照纯加法无意外 diff。
+> L3 真机 oracle 1 条 `#skip` 单列、不计通过（当前脚本仅做哈希/元数据校验，规范化像素差分仍待实现）；起始基线 31/31）；五门禁全绿、mbti 快照纯加法无意外 diff。
 
 ## 1. 第一性原理：本库的正确性是什么
 
@@ -25,11 +25,11 @@
 ## 2. 测试分层
 
 ```text
-L0 单元与程序化 fixture（每个 pub fn 行为样例；现状 31 条）
-L1 性质与变异（截断扫描/位翻转/边界值/固定种子变异；现状部分，待扩）
-L2 受控黄金差分（stub 确定性像素图案 = 程序化黄金记录；现状 check_frame 体系）
-L3 外部 oracle 差分（真机 Camera2/ndk 取帧对照；E4 门禁，解禁前显式 SKIPPED）
-L4 冒烟场景 E2E（cmd/main 输出行 + 退出码矩阵；现状退出码 fail-open，W2 修复）
+L0 单元与程序化 fixture（每个 pub fn 行为样例；历史起点 31 条，当前总计 64 条执行）
+L1 性质与变异（截断扫描/位翻转/边界值/固定种子变异；已落地）
+L2 受控黄金差分（stub 确定性像素图案 = 程序化黄金记录；check_frame 体系）
+L3 外部 oracle 校验（当前脚本仅做哈希/元数据校验；规范化像素差分待实现；E4 门禁，1 条 `#skip` 占位）
+L4 冒烟场景 E2E（cmd/main 输出行 + 退出码矩阵；fail-closed 已修复）
 L5 元契约门禁（快照/错误簿记/引用实存性/变异自检）
 R  真机样本本地 runner（仓库外路径 + SHA-256 门禁 + 显式 SKIPPED；W7 M7-3）
 ```
@@ -58,58 +58,59 @@ R  真机样本本地 runner（仓库外路径 + SHA-256 门禁 + 显式 SKIPPED
 红线：F-D 永不入库；stub 图案常量（stride 增量 8/4、时间戳步长、0xEE）变更须同步 `check_frame`/`expected_sample` 黄金断言（防样本漂移假绿）。
 builder 能力清单（现状 + 待扩）：
 - 已有：合法打包帧（raw_acquire）、截断 written、零宽、plane offset 越界、零 row_stride、stride 覆盖不足、枚举截断/非法 count/非法 facing。
-- 待扩（L1）：全前缀截断扫描、单 bit 翻转、负 len/负 off、ps=0、维度 16384±1、id_len 255±1、size_count 64±1、count 64±1、固定种子随机变异。
+- 已扩（L1）：全前缀截断扫描、单 bit 翻转、负 len/负 off、ps=0、维度 16384±1、id_len 255±1、size_count 64±1、count 64±1、固定种子随机变异。
 
 ## 4. L1 性质与变异
 
 - 变形律 P#：
-  - P1 图案保真律：任意合法 (w,h,k)，逐样本 `data[row*rs+x*ps] == (k*7+x+y*3+p*64)&255`（现状 check_frame 覆盖 320×240；待扩多尺寸）。
-  - P2 padding 不变性：行尾与 chroma 间隔字节恒 0xEE，不被读作样本（现状已断言）。
-  - P3 幂等律：`start_preview` 双击、`clear_on_frame` 双调、`close` 双调（第二次必 `AlreadyClosed`）（现状已覆盖）。
-  - P4 双通道一致律：同一帧序号 k 经 grab_yuv 与 marshal 回调两通道产出的帧逐字节一致（现状分别断言图案；待扩显式跨通道差分）。
-  - P5 记账守恒律：`pushed == dispatched + dropped + pending`（现状白盒观测符号断言；W4 后升级为公开 API 断言 I7）。
+  - P1 图案保真律：任意合法 (w,h,k)，逐样本 `data[row*rs+x*ps] == (k*7+x+y*3+p*64)&255`（已覆盖 320×240 / 640×480 / 1280×720）。
+  - P2 padding 不变性：行尾与 chroma 间隔字节恒 0xEE，不被读作样本（已全量断言）。
+  - P3 幂等律：`start_preview` 双击、`clear_on_frame` 双调、`close` 双调（第二次必 `AlreadyClosed`）（已覆盖）。
+  - P4 双通道一致律：同一帧序号 k 经 grab_yuv 与 marshal 回调两通道产出的帧逐字节一致（已显式差分）。
+  - P5 记账守恒律：`pushed == dispatched + dropped + pending`（已由公开 `marshal_stats` 断言）。
   - P6 方向恒等律（W3 新增）：`frame_orientation.applied == false` 恒成立。
-- 位翻转：打包帧头 width/height/off/len/rs/ps 各字段单 bit 翻转 → 必被 `UnsupportedFormat` 拒绝或产出仍满足 P1（不允许静默错误帧）；待建。
-- 边界值矩阵：维度 {1, 2, 16384, 16385}、written {63, 64, 65}、off {63, 64, written-len, written-len+1}、pool {0, 1, 2}、max_events {0, -3, 1, 8, 16}、timeout {0, 负数, 20}（现状部分：0/负 max_events、pool 0/1、超时 20 已覆盖；其余待建）。
-- 截断扫描：对合法打包帧与枚举缓冲的**全前缀**（0..written）逐一喂 `parse_yuv_frame`/`parse_camera_infos`，只允许 `UnsupportedFormat` 或合法解析，不允许 panic/挂起；结构边界点（64、各 plane off）必测。待建（W3–W6 新解析路径同规则入集）。
-- 变异语料：固定种子（登记种子值）随机替换/插入/删除，每轮 ≥1000 变异体，断言同截断扫描。待建。
+- 位翻转：打包帧头 width/height/off/len/rs/ps 各字段单 bit 翻转 → 必被 `UnsupportedFormat` 拒绝或产出仍满足 P1（已纳入固定种子变异）。
+- 边界值矩阵：维度 {1, 2, 16384, 16385}、written {63, 64, 65}、off {63, 64, written-len, written-len+1}、pool {0, 1, 2}、max_events {0, -3, 1, 8, 16}、timeout {0, 负数, 20}（已落地）。
+- 截断扫描：对合法打包帧与枚举缓冲的**全前缀**（0..written）逐一喂 `parse_yuv_frame`/`parse_camera_infos`，只允许 `UnsupportedFormat` 或合法解析，不允许 panic/挂起（已落地，并覆盖 detailed enum / device event）。
+- 变异语料：固定种子随机替换/插入/删除，每轮 ≥1000 变异体，断言同截断扫描（已落地）。
 
 ## 5. L3 oracle 矩阵 + R runner
 
-| oracle | 差分对象 | 规范化口径 |
+| oracle | 当前脚本实际检查 | 目标规范化口径 |
 |---|---|---|
-| 真机 Camera2（Java）/ camera2ndk（NDK）YUV_420_888 dump | 只比本库声明输出：width/height/三平面 row_stride/pixel_stride/样本字节/时间戳单调性 | 按 stride 索引取样本（不比 padding 布局差异）；时间戳只比单调递增，不比绝对值（时钟源不同） |
-| ajni 桌面 JVM 冒烟（仅 W7-B 备选启用时；首选路径为 camera2ndk，见开发文档 W7 裁决记录） | JNI 调用序列合法性（`-Xcheck:jni`） | 不比帧内容，只比调用契约 |
+| 真机 Camera2（Java）/ camera2ndk（NDK）YUV_420_888 dump | `scripts/gates/l3_oracle.py` 只校验样本 SHA-256，并检查期望 JSON 含 width/height/三平面 row_stride/pixel_stride | 待实现：按 stride 索引取样本，比较三平面样本字节与时间戳单调性；不比 padding 布局，不比对绝对时间戳 |
+| ajni 桌面 JVM 冒烟（仅 W7-B 备选启用时；首选路径为 camera2ndk，见开发文档 W7 裁决记录） | 未实现 | 不比帧内容，只比 JNI 调用契约（`-Xcheck:jni`） |
 
 纪律：oracle 缺失（E4 未解禁/无真机）→ 显式 SKIPPED + 原因（退出码 78 口径），不得写成通过；oracle 版本（Android API level/NDK 版本/ajni 版本）随结果登记。
-R runner：样本路径 + 登记哈希 → 哈希不符拒绝执行 → 规范化差分 → 报告「本地已差分 + 哈希 + 日期」；入库 `#skip` 用例保留不删，真实结论永不进入通过计数。当前基线零 `#skip`（B15）；W7 引入的真机用例必须自带 SKIPPED 守卫。
+**当前能力边界 [已复验]**：`scripts/gates/l3_oracle.py` 与 `scripts/real_device_runner.py` 只完成哈希/元数据校验，不解析 YUV 样本，也不执行真正的规范化像素差分；因此不得把脚本退出码 0 表述为「真机规范化差分通过」。该能力仍为 [仍需实测]/待实现。
+R runner：样本路径 + 登记哈希 → 哈希不符拒绝执行 → 校验期望元数据字段完整性 → 报告「本地已校验 + 哈希 + 日期」；入库 `#skip` 用例保留不删，真实结论永不进入通过计数。当前 L3 有 1 条 `#skip`；W7 引入的真机用例必须自带 SKIPPED 守卫。
 
 ## 6. 覆盖矩阵与错误簿记
 
 ### 6.1 能力×场景×安全 覆盖矩阵
 
-现状列来自 P4 事实核查（B# 见开发文档 §0.2）；「✅」= 已有用例，「部分」= 有但不完备，「待建」= 无。
+现状列来自当前源码、测试与脚本复核（B# 历史证据见开发文档 §0.2）；「✅」= 已有用例，「部分」= 有但不完备，「待建」= 无。
 
-| ID | 能力/场景 | L0 | L1 | L2 | L3 | L4 | 现状(P4) | 缺口→W# |
+| ID | 能力/场景 | L0 | L1 | L2 | L3 | L4 | 现状 | 缺口→W# |
 |---|---|---|---|---|---|---|---|---|
-| F1 | 枚举+能力快照 | ✅ | 部分（3 类畸形） | ✅（4 台黄金） | SKIPPED | ✅（冒烟首行） | B3 | 截断扫描→L1 扩建；深度→W5 |
-| F2 | open 生命周期 | ✅（9 类错误映射+逆序释放） | 待建（config 边界矩阵） | — | SKIPPED | ✅ | B4 | W3（config 校验）|
-| F3 | 幂等预览 | ✅ | 待建（P3 已覆盖双击） | — | SKIPPED | ✅ | B5 | — |
-| F4 | 同步取帧 | ✅（超时/池耗尽/强制失败/预算） | 部分（畸形 5 类） | ✅（check_frame） | SKIPPED | ✅ | B6/B7 | 截断扫描/位翻转→L1 扩建 |
+| F1 | 枚举+能力快照 | ✅ | ✅（畸形 + 截断扫描） | ✅（4 台黄金） | SKIPPED | ✅（冒烟首行） | B3；W5 detailed enum 已落地 | — |
+| F2 | open 生命周期 | ✅（9 类错误映射+逆序释放） | ✅（config 边界矩阵） | — | SKIPPED | ✅ | B4；W3 config 校验已落地 | — |
+| F3 | 幂等预览 | ✅ | ✅（P3 双击/双调） | — | SKIPPED | ✅ | B5 | — |
+| F4 | 同步取帧 | ✅（超时/池耗尽/强制失败/预算） | ✅（畸形、截断扫描、位翻转） | ✅（check_frame） | SKIPPED | ✅ | B6/B7 | — |
 | F5 | 回调注册/注销 | ✅（成对/替换/失败路径） | — | — | SKIPPED | — | B8 | — |
-| F6 | marshal 层 | ✅（9 例并发/重入/满队列/关闭竞态） | 部分（乱序并发） | ✅（FIFO 时间戳） | SKIPPED | — | B9/B10 | 公开记账→W4 |
+| F6 | marshal 层 | ✅（9 例并发/重入/满队列/关闭竞态） | 部分（乱序并发） | ✅（FIFO 时间戳） | SKIPPED | — | B9/B10；W4 公开记账已落地 | — |
 | F7 | 幂等关闭 | ✅ | — | ✅（live_* 归零） | SKIPPED | ✅ | B11 | — |
 | F8 | 可替换帧源 | ✅（黑盒 FileSource） | — | — | — | — | B13 | — |
-| F9 | 错误模型+fail-closed | ✅（13/13 簿记见 §6.2） | 待建（变异） | — | — | — | B7/B15 | L1 扩建 |
+| F9 | 错误模型+fail-closed | ✅（13/13 簿记见 §6.2） | ✅（固定种子变异） | — | — | — | B7/B15 | — |
 | F10 | stub 故障注入 | ✅（全链路） | — | — | — | — | B14/B26 | 线程卫生规则→§10 |
-| F11 | 中性值类型 | ✅（黑盒构造） | — | — | — | — | B21 | 方向元数据→W3 |
-| F12 | ABI 契约 | ✅（build 链接校验） | — | — | — | — | B2 | 新 shim 登记→W4/W5/W6 |
-| S1 | 预期场景端到端（enumerate→open→preview→grab→close） | ✅ | — | ✅ | SKIPPED | 部分（退出码 fail-open） | B22 | W2 |
+| F11 | 中性值类型 | ✅（黑盒构造） | — | — | — | — | B21；W3 方向元数据已落地 | — |
+| F12 | ABI 契约 | ✅（build 链接校验） | — | — | — | — | B2；W4–W6 新 shim 已登记 | — |
+| S1 | 预期场景端到端（enumerate→open→preview→grab→close） | ✅ | — | ✅ | SKIPPED | ✅ | B22（W2 已修复） | — |
 | S2 | 实时流场景（threaded 投递→pump 循环→clear→close） | ✅ | 部分 | ✅ | SKIPPED | — | B14 | — |
 | C1 | 投递线程不执行闭包 | ✅（tids 断言） | — | — | — | — | B14 | 变异自检→§8 |
 | C2 | 资源零泄漏（closures/cameras/readers/events） | ✅（live_* 观测） | — | — | — | — | B8/B10 | — |
 | C3 | 不二次释放/不 UAF | ✅（回调内 close + 延迟释放） | — | — | — | — | B10/B11 | 变异自检→§8 |
-| C4 | 畸形输入不 panic | ✅（11 类） | 待建（≥1000 变异体） | — | — | — | B7 | L1 扩建 |
+| C4 | 畸形输入不 panic | ✅（11 类） | ✅（≥1000 变异体） | — | — | — | B7 | — |
 | C5 | 快照纯加法/错误变体冻结 | — | — | — | — | — | B1/B15 | L5 门禁→§8 |
 | C6 | 跨 OS 语义等价 | — | — | — | — | — | B16（Linux 未实证） | W8 |
 
@@ -186,7 +187,7 @@ R runner：样本路径 + 登记哈希 → 哈希不符拒绝执行 → 规范�
 moon clean
 moon check --deny-warn
 moon build
-moon test            # 基线 31/31；每包合入后计数递增并登记
+moon test            # 当前 64/64；另有 L3 1 条 #skip，不计通过
 moon fmt --check
 moon info            # 随后 git diff --exit-code -- pkg.generated.mbti cmd/main/pkg.generated.mbti
 moon run cmd/main    # 冒烟三行 + 退出码 0（W2 后失败路径非 0）

@@ -2,8 +2,8 @@
 
 > 建立：2026-11-16 ｜ 状态：**W1–W6 已交付（2026-11-16）**；L1 测试层已建；W7（E4 门禁）/W8（Linux）deferred ｜ 适用仓库：本仓库（独立自包含）
 > 配套文档：[2026-11-16-test-system-design.md](2026-11-16-test-system-design.md)（验收测试 ID `T-W*-*` 出自该文档）
-> 本文所有「现状」结论均为 2026-11-16 对本仓库源码的实测核对（五门禁本机实跑全绿：
-> `moon check --deny-warn` / `moon build` / `moon test` 31/31 / `moon fmt --check` / `moon info` 快照无 diff），非转述历史文档。
+> 本文所有「现状」结论均为 2026-11-16 开发前基线核对；2026-11-26 收尾状态以文末交付汇总为准。开发前五门禁本机实跑全绿：
+> `moon check --deny-warn` / `moon build` / `moon test` 31/31 / `moon fmt --check` / `moon info` 快照无 diff。
 > 证据三级标注：[已知常识] / [需联网核实] / [仅据本项目文档]；对标结论另标检索时点与渠道。
 
 ## 0. 现状基线（实测核对，开发前必读）
@@ -22,10 +22,10 @@
 | F8 | 可替换帧源契约（冻结 trait，包外可实现） | `pub(open) trait FrameSource` |
 | F9 | 显式错误模型（13 变体）+ 畸形输入 fail-closed 解析 | `CameraError`（内部 `parse_yuv_frame`/`parse_camera_infos`） |
 | F10 | 桌面 stub 全链路可测（池耗尽/超时/线程错配/threaded 投递注入） | `stub/camera2_stub.c` 测试替身控制符号 |
-| F11 | 中性帧值类型（stride 描述、时间戳、无 format 字段） | `YuvFrame`/`YuvPlane`/`FrameSize`/`CameraConfig`/`CameraInfo`/`Facing`/`CameraState` |
+| F11 | 中性帧值类型与方向元数据（stride 描述、时间戳、无 format 字段；W3 起提供方向查询与配置预检） | `YuvFrame`/`YuvPlane`/`FrameSize`/`CameraConfig`/`CameraInfo`/`Facing`/`CameraState`/`FrameOrientation`/`ConfigReport` |
 | F12 | 私有 C ABI 契约（真实对接零改动预留） | `stub/camera2_abi.h`（15 shim：9 核心 + 2 marshal + 4 internal） |
 
-**非目标清单（现状声明）**：不执行真实 JNI（桌面 stub 阶段，E4 解禁后对接）；不引入 `ajni@0.3.6` / `justjavac/camera`；不做 Camera1/UVC 回退（Q9 已裁决：不需要，见 W7 裁决记录）；不感知 `yuv`/`pose` 类型；不做推理/渲染/YUV→RGB 转换/权限 UI；仅 `native` 目标（`extern "C"` 在 wasm 后端不受支持）；`pump_marshal` 不阻塞等待新帧（纯排水）。
+**非目标清单（现状声明）**：不执行真实 JNI（桌面 stub 阶段，E4 解禁后对接）；不引入 `ajni@0.3.6` / `justjavac/camera`；不做 Camera1/UVC 回退（Q9 已裁决：不需要，见 W7 裁决记录）；不感知下游帧格式或姿态类型；不做推理/渲染/YUV→RGB 转换/权限 UI；仅 `native` 目标（`extern "C"` 在 wasm 后端不受支持）；`pump_marshal` 不阻塞等待新帧（纯排水）。
 
 ### 0.2 B# 基线事实表（P4 强制门禁产出）
 
@@ -45,14 +45,14 @@
 | B12 | `CameraState` 单分支 `Open`；存活裁决由 C 侧会话注册表完成，不依赖 state 字段分支 | `camera2.mbt` L46–48/L104–110、`stub/camera2_stub.c` `mb_camera2_session_alive` |
 | B13 | `FrameSource` 冻结（grab_yuv 无超时参数、close 不二次释放），包外实现有黑盒测试（FileSource 替身） | `camera2.mbt` L150–153；`camera2_test.mbt` L73–138 |
 | B14 | 线程契约：只缓存 `JavaVM*`（`g_vm`），状态码 TLS；`ensure_owner` 比对线程 id；threaded 投递线程只入队、绝不执行 MoonBit 闭包（测试断言回调线程==owner） | `stub/camera2_stub.c` L207–224/L446–466；wbtest "callback is marshalled to the owner thread" |
-| B15 | 测试 31 条（白盒 28 + 黑盒 3），`moon test` 实测 31/31，**零 `#skip`**；历史申报口径「30 个测试」滞后（README 31/31 正确） | 2026-11-16 本机 `moon test` 输出；`camera2_wbtest.mbt`/`camera2_test.mbt` 逐条清点 |
+| B15 | 开发前历史基线：测试 31 条（白盒 28 + 黑盒 3），`moon test` 31/31、零 `#skip`；当前收尾状态为 64/64 + 1 条 L3 `#skip`（2026-11-26） | 2026-11-16 本机 `moon test`；2026-11-26 收尾实跑 |
 | B16 | 五门禁本机（Windows/MSVC x86_64）全绿；CI ubuntu-latest 路径在 ci.yml 中自标「[仍需实测]」，云上实跑证据缺失 | 2026-11-16 本机实跑；`.github/workflows/ci.yml` L57–58 |
 | B17 | **漂移（引用实存性）**：`docs/DECISIONS.md` 被 4 个 .mbt 文件引用 8 处、`docs/DESIGN.md §15` 被 abi.h 引用 1 处、`docs/API.md` 被 ci.yml Gate 5 报错文案引用 1 处——`docs/` 为空目录，三者均不存在 | Grep 全仓 + 目录实测（2026-11-16） |
 | B18 | **漂移**：ci.yml 注释引用 `pkg.generated.mbti.r1`（R1 基线存档）实不存在；`cmd/main/pkg.generated.mbti` 实存且纳入 Gate 5 diff 范围 | `.github/workflows/ci.yml` L16–17/L123；Test-Path 实测 |
 | B19 | **漂移（注释滞后于代码）**：stub.c 3 处注释（L11、L874、L989）与 wbtest L862 声称「派发前 moonbit_incref」；实际代码为 **borrow 调用约定**（L1038–1044 `cb(closure)` 不消费引用，全文件无任何 `moonbit_incref` 调用），与 R5 修正后的泵内注释一致 | Grep `moonbit_incref` 仅命中注释；`stub/camera2_stub.c` L1038–1051 |
-| B20 | **缺口（惰性字段）**：`CameraConfig.rotation_degrees`/`mirror_x` 全仓只有声明与 0/false 赋值，无任何读取点；帧不做旋转/镜像，也无逐帧方向元数据；rotation 取值无校验 | Grep 全仓（仅 struct 声明 + test_config + cmd/main 赋值） |
+| B20 | 开发前历史缺口：`CameraConfig.rotation_degrees`/`mirror_x` 只有声明与赋值，无读取点，帧不做旋转/镜像，也无逐帧方向元数据；W3 已通过 `validate_camera_config` 与 `Camera::frame_orientation` 关闭该缺口（`applied` 恒 false） | `camera2.mbt` `validate_camera_config` / `Camera::frame_orientation`；`pkg.generated.mbti` |
 | B21 | `YuvFrame` 无 `format` 字段，README §6 已声明组合根须显式选 `Yuv420888`——文档与代码一致 | `pkg.generated.mbti` L91–96；`README.md` §6 |
-| B22 | **缺口（fail-open 冒烟）**：`cmd/main` 捕获错误后仅打印 `camera2 smoke FAILED`，进程退出码仍为 0，CI/脚本无法按退出码判失败 | `cmd/main/main.mbt` L32–34 |
+| B22 | 开发前历史缺口：`cmd/main` 捕获错误后仅打印 `camera2 smoke FAILED`，进程退出码仍为 0；W2 已修复为 `@env.exit(1)`，CI/脚本可按退出码判失败 | `cmd/main/main.mbt` L39–43；`docs/CHANGELOG.md` W2 |
 | B23 | 零第三方依赖（moon.mod 无 import；moon.pkg 仅 `core/encoding/utf8` + native-stub）；`preferred_target=native`；Apache-2.0 | `moon.mod`、`moon.pkg` |
 | B24 | **缺口（可观测性）**：marshal 丢弃/入队计数仅测试替身符号可观测（`mb_camera2_stub_marshal_*`），公开 API 无入口；队列容量 8 为编译期常量不可配 | `stub/camera2_stub.c` L161/L1284–1312；mbti 无对应 pub fn |
 | B25 | **缺口（异步设备事件）**：Camera2 `onDisconnected`/`onError` 语义未建模；设备错误只在下次同步调用时浮现，无事件查询通道 | `stub/camera2_stub.c` 全文无设备事件注入点；mbti 无对应 pub fn |
@@ -61,7 +61,7 @@
 
 **对历史口径的修正**（显式承认）：
 1. 历史申报口径「9 个包私有 shim」→ 实测 **15**（9 核心 + 2 marshal + 4 internal）；`camera2.mbt` L159 注释同滞后（B2）。
-2. 历史申报口径「30 个测试全绿」→ 实测 **31/31**（B15）。
+2. 开发前历史申报口径「30 个测试全绿」→ 当时实测 **31/31**；当前收尾为 **64/64 + 1 条 `#skip`**（B15）。
 3. 注释宣称的「派发前 incref」所有权协议 → 实际为 **borrow 约定**（R5 已修正代码，注释未同步）（B19）。
 4. 注释/CI 引用的 `docs/DECISIONS.md`、`docs/DESIGN.md`、`docs/API.md`、`pkg.generated.mbti.r1` 均不存在（B17/B18）——与历史教训「ASSETS.md 引用漂移」同类。
 
@@ -91,7 +91,7 @@
 | F8 可替换帧源契约 | ✅ 冻结 pub(open) trait | ❌ | ❌（用例绑定相机） | ❌ | ⚠ backends 可换但无统一 trait | ⚠ provider 可换 |
 | F9 显式错误模型+畸形 fail-closed | ✅ 13 变体 + 解析校验 | ⚠ camera_status 枚举，无帧校验 | ✅ CameraX 异常体系 | ✅ 错误事件 | ✅ Result | ⚠ 有限 |
 | F10 桌面 stub 全链路可测 | ✅ 故障注入（池耗尽/超时/线程错配/threaded） | ❌ 需真机/模拟器 | ❌ 需设备（Robolectric 有限） | ❌ 需设备 | ✅ 桌面即真环境 | ⚠ 桌面 provider 非 Android 语义 |
-| F11 逐帧方向元数据 | ❌ 惰性 config 字段（B20） | ✅ sensor orientation characteristics | ✅ imageInfo.rotationDegrees | ✅ frame orientation | ⚠ 有限 | ✅ 旋转处理 |
+| F11 逐帧方向元数据 | ✅ `frame_orientation` 返回 config 原值，`applied=false`；`validate_camera_config` 值化预检 | ✅ sensor orientation characteristics | ✅ imageInfo.rotationDegrees | ✅ frame orientation | ⚠ 有限 | ✅ 旋转处理 |
 | F12 相机控制（对焦/曝光/变焦） | ❌（裁决为非目标，§2.3） | ✅ CaptureRequest 全量 | ✅ CameraControl | ✅ 部分 | ⚠ 平台相关 | ⚠ 手势变焦/点按对焦 |
 
 证据等级：camera2ndk API 形态 [已知常识，2026-11-16 检索佐证：Android 官方迁移文档/NDK 示例]；CameraX ImageAnalysis 背压/executor/rotationDegrees [已知常识，官方文档 2026-11-10 更新页直读]；vision-camera Frame Processors/JSI/YUV [需联网核实：社区文档与 GitHub 镜像页，2026-11-16]；nokhwa 后端矩阵（V4L2/MSMF/AVFoundation/OpenCV/WASM，**无 Android 后端**）[已知常识，GitHub README 直读]；camera4kivy CameraX provider/analyze_pixels [需联网核实：PyPI 项目页直读]；`ajni@0.3.6`（Apache-2.0，通用 JNI 双向运行时 + Android host，API 24+，回调 owner 线程语义、外部线程拒绝）[已知常识，GitHub README 直读]；`justjavac/camera@0.1.3`（MIT，桌面摄像头，不能替代 Android 取帧）[仅据本项目文档，本次检索未直接命中该包页，需联网核实]。
@@ -105,7 +105,7 @@
 
 **缺失能力清单**：
 - 已声明非目标：真实 JNI/真机（E4）、Camera1/UVC 回退（Q9 已裁决：不需要）、YUV→RGB、权限 UI、wasm 目标。
-- 真缺口：逐帧方向元数据与 config 校验（B20）、marshal 可观测性（B24）、异步设备事件（B25）、枚举能力快照深度（B3 仅 4 字段）、冒烟退出码 fail-open（B22）、发布元数据（B27）、Linux CI 实证（B16）、文档/注释漂移（B2/B17/B18/B19）。
+- 真缺口：Linux CI 实证（B16）、发布元数据（开发前 B27，W2 已补）、文档/注释漂移（开发前 B2/B17/B18/B19，W1 已清）。方向元数据（B20）、marshal 可观测性（B24）、异步设备事件（B25）、枚举能力快照深度（B3）、冒烟退出码（B22）均已由 W2–W6 关闭。
 
 ### 2.2 本质职责与边界判据（P3）
 
@@ -123,7 +123,7 @@
 | 枚举能力快照深度 | **界内**（枚举是声明能力）：加法 detailed 枚举新类型，不改 `CameraInfo` | W5 |
 | 相机控制（对焦/曝光/变焦/火炬）、拍照/录像 | **界外**：本库是帧源不是相机控制器；归属应用层/CameraX 类库。**新增非目标声明** | W1（README 同步） |
 | 与 ajni 的关系 | 维持零依赖 + 同符号 ABI 预留；真实对接首选纯 C camera2ndk（零新依赖），ajni 降为条件备选（五门槛 + 钉死 + 批准） | W7（已裁决 2026-11-16） |
-| `YuvFrame` 无 format 字段 vs `yuv::YuvFrame` | 维持中性值类型 + 组合根显式选 `Yuv420888`（B21）；不加字段（冻结），如需格式标记走新类型防火墙 | 无代码变更，W1 文档固化 |
+| `YuvFrame` 无 format 字段 | 维持中性值类型 + 组合根显式声明按 `Yuv420888` 消费（B21）；不加字段（冻结），如需格式标记走新类型防火墙 | 无代码变更，W1 文档固化 |
 | 冒烟退出码 fail-open（B22） | **界内**（验证契约属 fail-closed）：失败非零退出；输出行格式不变 | W2 |
 
 ## 3. 工作包总览
@@ -291,9 +291,7 @@ M4（E4 解禁后） W7 真实对接（已裁决：camera2ndk 首选；M7-1 探�
 
 排序判据：先零风险文档、再安全缺口、再高价值低成本、最后安全敏感大工程；每包独立提交、独立过五门禁。W3–W6 相互无依赖，可并行。
 
-**交付汇总（2026-11-16）**：W1–W6 六包 + L1 测试层全部落地，`moon test` 由 31 → 57 条全绿，
-五门禁全绿，mbti 快照纯加法，零 `#skip`，零第三方依赖。W7/W8 明确 deferred 且单列不计通过
-（W7 前置 E4/真机；W8 前置 Linux 环境）。
+**交付汇总（2026-11-26）**：W1–W6 六包 + L1 测试层全部落地；`moon test` 当前为 **64/64**，另有 L3 真机 oracle **1 条 `#skip`**，不计入通过。五门禁全绿，mbti 快照纯加法，零第三方依赖。W7/W8 明确 deferred 且单列不计通过（W7 前置 E4/真机；W8 前置 Linux 环境）。
 
 ## 6. 簿记与变更管理
 
@@ -306,7 +304,7 @@ M4（E4 解禁后） W7 真实对接（已裁决：camera2ndk 首选；M7-1 探�
 
 - [x] 新增 API 与 mbti 草案一致（W3/W4/W5/W6 均按草案落点，无偏差）
 - [x] 快照 diff 纯加法，CHANGELOG 已登记
-- [x] T-W*-* 验收全绿（W1–W6 + L1）；#skip 零（当前基线零 #skip，B15）；W7/W8 deferred 单列
+- [x] T-W*-* 验收全绿（W1–W6 + L1）；当前 `moon test` 64/64，L3 另有 1 条 `#skip` 单列；W7/W8 deferred 单列
 - [x] 五门禁全绿；冒烟输出行契约零意外漂移
 - [x] 畸形语料无 panic（新增解析路径进截断扫描，见测试系统设计 §4）
 - [x] 零新第三方依赖（W7-B 备选除外，须五门槛）；零许可不明二进制入库

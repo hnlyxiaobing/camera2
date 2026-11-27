@@ -7,18 +7,19 @@
 > 破坏性需求须走四件例外流程（ADR + 用户裁决 + CHANGELOG + 主版本号）。
 > 本文件初始条目 = 冻结基线；后续每包合入在此追加条目。
 
-## 冻结基线（2026-11-16，W1 建立）
+## 冻结基线（W1 历史，2026-11-16）
+
+W1 建立登记簿时的公开面（历史记录，不代表当前汇总）：
 
 公开函数（9）：`enumerate_cameras`、`Camera::open`、`Camera::start_preview`、
 `Camera::grab_yuv`、`Camera::on_frame`、`Camera::clear_on_frame`、
 `Camera::pump_marshal`、`Camera::close`、`CameraError::to_repr`。
 
-公开 struct（7）：`Camera`、`CameraConfig`、`CameraInfo`、`FrameSize`、
-`YuvFrame`、`YuvPlane`、`CameraHandleRaw`/`ImageReaderRaw`/`JNIEnvPtr`/`JObjectRef`/`JavaVMPtr`
-（5 `#external` 句柄类型）。
+公开 struct（6）：`Camera`、`CameraConfig`、`CameraInfo`、`FrameSize`、
+`YuvFrame`、`YuvPlane`；另有 5 个 `#external` 句柄类型：
+`CameraHandleRaw`、`ImageReaderRaw`、`JNIEnvPtr`、`JObjectRef`、`JavaVMPtr`。
 
-公开 enum（3）：`CameraState`（单分支 `Open`）、`Facing`（`Front/Back/External`）、
-`CameraError`（**13 变体**，冻结）。
+公开 enum（2）：`CameraState`（单分支 `Open`）、`Facing`（`Front/Back/External`）。
 
 suberror `CameraError` 13 变体：
 `PermissionDenied(String)`、`CameraNotFound(String)`、`OpenFailed(Int32,String)`、
@@ -68,12 +69,18 @@ open trait（1）：`pub(open) trait FrameSource`（`grab_yuv` / `close`）。
 - 新私有 shim `mb_camera2_device_event`（非公开 API 面）；快照 diff：纯加法；
   测试增量 +4（45→49）；**13 错误变体集合不变**（DeviceEvent 为值类型 enum）。
 
-### 当前 API 面汇总（W1–W6 后）
+### 当前 API 面汇总（W1–W6 后，按 `pkg.generated.mbti` 复核）
 
 - 公开函数（14）：`enumerate_cameras`、`enumerate_cameras_detailed`、
   `validate_camera_config`、`Camera::{open,start_preview,grab_yuv,on_frame,
   clear_on_frame,pump_marshal,marshal_stats,device_event,frame_orientation,close}`、
   `CameraError::to_repr`。
-- 公开 struct（9）+ enum（4）+ suberror（13 变体冻结）+ 别名（1）+ open trait（1）。
+- 公开 struct（10）：`Camera`、`CameraConfig`、`CameraInfo`、`CameraInfoDetailed`、
+  `ConfigReport`、`FrameOrientation`、`FrameSize`、`MarshalStats`、`YuvFrame`、`YuvPlane`。
+- 公开 enum（3）：`CameraState`、`Facing`、`DeviceEvent`。
+- suberror（1）：`CameraError`，13 变体冻结。
+- `#external` 类型（5）：`CameraHandleRaw`、`ImageReaderRaw`、`JNIEnvPtr`、
+  `JObjectRef`、`JavaVMPtr`。
+- 别名（1）：`FrameCallback`；open trait（1）：`FrameSource`。
 - 私有 shim：18 个（9 核心 + 2 marshal + 1 marshal stats + 4 internal + 1 detailed
   enumerate + 1 device event）。
